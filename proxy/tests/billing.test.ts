@@ -769,14 +769,40 @@ test("the return page tells the producer to go back to the app", async () => {
 });
 
 describe("public sign-up", () => {
-  test("with billing on, an email with no invite signs in and is asked to pick a plan", async () => {
+  test("with billing on, an email with no invite signs in and gets a 7-day free trial without a card", async () => {
+    const from = Date.now();
     const user = await signedIn();
-    expect(await (await api("/v1/account", undefined, user.token)).json())
-      .toMatchObject({ access: "plan_required", trial_available: true, can_ask: false, plan: null, manage: false, comp: false });
+    const view = await (await api("/v1/account", undefined, user.token)).json() as Record<string, unknown>;
+    expect(view).toMatchObject({
+      access: "active", free_trial: true, trial_available: false, can_ask: true,
+      allowance_micro_usd: 1_000_000, remaining_micro_usd: 1_000_000, plan: null, manage: false, comp: false,
+    });
+    expect(view.period_end as number).toBeGreaterThanOrEqual(from + 7 * DAY);
   });
 
-  test("an app without the version header sees expired, which it already shows", async () => {
+  test("an account that has not accepted Terms stays at plan_required until it agrees", async () => {
+    const user = await signedIn("producer@example.com", { terms: false });
+    expect(await (await api("/v1/account", undefined, user.token)).json())
+      .toMatchObject({ access: "plan_required", free_trial: false, trial_available: false, can_ask: false, terms_accepted: false });
+  });
+
+  test("an account that accepted Terms earlier with no member row gets the free trial on its next account check", async () => {
+    const user = await signedIn("producer@example.com", { terms: false });
+    await env.DB.prepare("INSERT INTO terms_acceptances(member_id, version, accepted_at) VALUES (?, ?, ?)").bind(user.id, TERMS_VERSION, Date.now()).run();
+    expect(await (await api("/v1/account", undefined, user.token)).json())
+      .toMatchObject({ access: "active", free_trial: true, can_ask: true, allowance_micro_usd: 1_000_000 });
+  });
+
+  test("once the no-card trial expires, access moves to plan_required and no second trial is granted", async () => {
     const user = await signedIn();
+    await env.DB.prepare("UPDATE members SET period_end = ? WHERE id = ?").bind(Date.now() - 1000, user.id).run();
+    expect(await (await api("/v1/account", undefined, user.token)).json())
+      .toMatchObject({ access: "plan_required", free_trial: false, trial_available: false, can_ask: false });
+  });
+
+  test("an app without the version header sees expired once the trial ends, which it already shows", async () => {
+    const user = await signedIn();
+    await env.DB.prepare("UPDATE members SET period_end = ? WHERE id = ?").bind(Date.now() - 1000, user.id).run();
     expect((await (await api("/v1/account", undefined, user.token, { modern: false })).json()).access).toBe("expired");
   });
 
@@ -793,9 +819,9 @@ describe("public sign-up", () => {
   });
 
   test("an ended pilot period asks for a plan, with no trial", async () => {
-    const user = await signedIn();
+    const user = await signedIn("producer@example.com", { terms: false });
     await env.DB.prepare("INSERT INTO members(id, period_end, created_at) VALUES (?, ?, 0)").bind(user.id, Date.now() - 1000).run();
-    expect(await (await api("/v1/account", undefined, user.token)).json()).toMatchObject({ access: "plan_required", trial_available: false });
+    expect(await (await api("/v1/account", undefined, user.token)).json()).toMatchObject({ access: "plan_required", trial_available: false, free_trial: false });
   });
 
   test("a trial canceled in the Portal runs to its end and is not offered again", async () => {
@@ -824,7 +850,7 @@ describe("public sign-up", () => {
 
   test("a deleted account's email cannot sign in again until the deletion finishes", async () => {
     const user = await signedIn();
-    await env.DB.prepare("INSERT INTO members(id, period_end, created_at, deleted_at) VALUES (?, 0, 0, 1)").bind(user.id).run();
+    await env.DB.prepare("UPDATE members SET period_end = 0, deleted_at = 1 WHERE id = ?").bind(user.id).run();
     otp = "";
     await api("/auth/email-otp/send-verification-otp", { email: "producer@example.com" });
     expect(otp).toBe("");
@@ -862,7 +888,7 @@ describe("billing routes", () => {
   const portalUrl = { url: "https://billing.stripe.com/p/session/1" };
   const invoicePage = "https://invoice.stripe.com/i/in_2";
 
-  test("a new account's checkout creates one customer and a session with a 7-day trial", async () => {
+  test("a no-card trial account's checkout creates one customer and starts the paid plan immediately", async () => {
     const user = await signedIn();
     const from = Date.now();
     const response = await api("/v1/billing/checkout", { plan: "pro" }, user.token);
@@ -871,10 +897,21 @@ describe("billing routes", () => {
     expect(hourKeys(`customer-${user.id}`, from)).toContain(posted("/customers")[0].headers.get("Idempotency-Key"));
     const session = posted("/checkout/sessions")[0].params;
     expect(Object.fromEntries(session)).toMatchObject({ mode: "subscription", customer: "cus_1", "line_items[0][price]": "price_pro",
-      "line_items[0][quantity]": "1", "subscription_data[metadata][member_id]": user.id, "subscription_data[trial_period_days]": "7",
-      "subscription_data[trial_settings][end_behavior][missing_payment_method]": "cancel", payment_method_collection: "always",
+      "line_items[0][quantity]": "1", "subscription_data[metadata][member_id]": user.id, payment_method_collection: "always",
       "automatic_tax[enabled]": "true", "customer_update[address]": "auto", success_url: "http://localhost:8787/billing/done",
       cancel_url: "http://localhost:8787/billing/done?state=canceled" });
+    expect(session.has("subscription_data[trial_period_days]")).toBe(false);
+  });
+
+  test("subscribing mid-trial replaces the no-card trial with the full plan allowance and resets spending", async () => {
+    const user = await signedIn();
+    await env.DB.prepare("UPDATE members SET spent = 900000 WHERE id = ?").bind(user.id).run();
+    await customer(user.id);
+    const t = Math.floor(Date.now() / 1000);
+    await apply(subscription({ status: "active", member: user.id, price: "price_pro", start: t, end: t + 30 * 86_400 }));
+    expect(await memberRow(user.id)).toMatchObject({ allowance: 8_000_000, spent: 0, period_end: (t + 30 * 86_400) * S });
+    expect(await (await api("/v1/account", undefined, user.token)).json())
+      .toMatchObject({ access: "active", plan: "pro", subscription_status: "active", free_trial: false, remaining_micro_usd: 8_000_000 });
   });
 
   test("checkout is refused until the account accepts the Terms, and Stripe is not called", async () => {
@@ -885,13 +922,13 @@ describe("billing routes", () => {
     expect(calls).toHaveLength(0);
   });
 
-  test("accepting the Terms records the current version and the time, and the account shows it", async () => {
+  test("accepting the Terms records the current version and the time, grants the no-card trial, and allows checkout", async () => {
     const user = await signedIn("producer@example.com", { terms: false });
-    expect(await (await api("/v1/account", undefined, user.token)).json()).toMatchObject({ terms_accepted: false });
+    expect(await (await api("/v1/account", undefined, user.token)).json()).toMatchObject({ terms_accepted: false, free_trial: false });
     const from = Date.now();
     const accepted = await api("/v1/terms", {}, user.token);
     expect(accepted.status).toBe(200);
-    expect(await accepted.json()).toMatchObject({ access: "plan_required", terms_accepted: true });
+    expect(await accepted.json()).toMatchObject({ access: "active", free_trial: true, terms_accepted: true });
     const row = await env.DB.prepare("SELECT version, accepted_at FROM terms_acceptances WHERE member_id = ?").bind(user.id)
       .first<{ version: string; accepted_at: number }>();
     expect(row?.version).toBe(TERMS_VERSION);
@@ -930,31 +967,34 @@ describe("billing routes", () => {
     await env.DB.prepare("UPDATE subscriptions SET trial_used = 1 WHERE member_id = ?").bind(user.id).run();
     await api("/v1/billing/checkout", { plan: "starter" }, user.token);
     expect(posted("/checkout/sessions")[0].params.has("subscription_data[trial_period_days]")).toBe(false);
-    const pilot = await signedIn("pilot@example.com");
+    const pilot = await signedIn("pilot@example.com", { terms: false });
     await env.DB.prepare("INSERT INTO members(id, period_end, created_at) VALUES (?, ?, 0)").bind(pilot.id, Date.now() - 1000).run();
+    await api("/v1/terms", {}, pilot.token);
     routes["POST /customers"] = () => ({ id: "cus_2" });
     await api("/v1/billing/checkout", { plan: "starter" }, pilot.token);
     expect(posted("/checkout/sessions")[1].params.has("subscription_data[trial_period_days]")).toBe(false);
   });
 
   test("a row whose trial was never applied gets no second trial when Stripe lists that trial, and the account agrees", async () => {
-    const user = await signedIn();
+    const user = await signedIn("producer@example.com", { terms: false });
     await customer(user.id);
+    await env.DB.prepare("UPDATE subscriptions SET status = 'canceled' WHERE member_id = ?").bind(user.id).run();
+    await api("/v1/terms", {}, user.token);
     const t = Math.floor(Date.now() / 1000);
     routes["GET /subscriptions"] = () => ({ data: [subscription({ id: "sub_old", status: "canceled", member: user.id,
       trial_end: t - 86_400, ended_at: t - 86_400, latest_invoice: { id: "in_0", amount_paid: 0 } })] });
     expect(await (await api("/v1/billing/checkout", { plan: "pro" }, user.token)).json()).toEqual(checkoutUrl);
     expect(posted("/checkout/sessions")[0].params.has("subscription_data[trial_period_days]")).toBe(false);
-    expect(await (await api("/v1/account", undefined, user.token)).json()).toMatchObject({ access: "plan_required", trial_available: false });
+    expect(await (await api("/v1/account", undefined, user.token)).json()).toMatchObject({ access: "plan_required", trial_available: false, free_trial: false });
   });
 
-  test("a row whose customer has held no subscription still gets the trial", async () => {
+  test("a row whose customer has held no subscription checks out with no Stripe trial (free trial is granted upfront)", async () => {
     const user = await signedIn();
     await customer(user.id);
     expect(await (await api("/v1/billing/checkout", { plan: "pro" }, user.token)).json()).toEqual(checkoutUrl);
     expect(paramsOf(calls, "GET /subscriptions")).toHaveLength(1);
-    expect(posted("/checkout/sessions")[0].params.get("subscription_data[trial_period_days]")).toBe("7");
-    expect(await (await api("/v1/account", undefined, user.token)).json()).toMatchObject({ trial_available: true });
+    expect(posted("/checkout/sessions")[0].params.has("subscription_data[trial_period_days]")).toBe(false);
+    expect(await (await api("/v1/account", undefined, user.token)).json()).toMatchObject({ trial_available: false, free_trial: true });
   });
 
   test("a live subscription gets the Portal instead of a second checkout", async () => {
@@ -1016,14 +1056,14 @@ describe("billing routes", () => {
     expect(await subRow(user.id)).toMatchObject({ stripe_customer_id: "cus_found" });
   });
 
-  test("a found customer that never held a subscription gets the trial, as after a failed first try", async () => {
+  test("a found customer that never held a subscription reuses it for a paid checkout", async () => {
     const user = await signedIn();
     // The customer was created, then storing its row failed.
     routes["GET /customers/search"] = () => ({ data: [{ id: "cus_found" }] });
     expect(await (await api("/v1/billing/checkout", { plan: "starter" }, user.token)).json()).toEqual(checkoutUrl);
     expect(posted("/customers")).toHaveLength(0);
     expect(posted("/checkout/sessions")[0].params.get("customer")).toBe("cus_found");
-    expect(posted("/checkout/sessions")[0].params.get("subscription_data[trial_period_days]")).toBe("7");
+    expect(posted("/checkout/sessions")[0].params.has("subscription_data[trial_period_days]")).toBe(false);
   });
 
   test("a cached unpaid subscription that Stripe has since canceled lets the member check out again", async () => {
@@ -1099,16 +1139,18 @@ describe("billing routes", () => {
   });
 
   test("a refused pilot member gets no Stripe customer", async () => {
-    const pilot = await signedIn();
+    const pilot = await signedIn("producer@example.com", { terms: false });
     await env.DB.prepare("INSERT INTO members(id, period_end, created_at) VALUES (?, ?, 0)").bind(pilot.id, Date.now() + DAY).run();
+    await api("/v1/terms", {}, pilot.token);
     expect((await api("/v1/billing/checkout", { plan: "starter" }, pilot.token)).status).toBe(409);
     expect(posted("/customers")).toHaveLength(0);
     expect(await subRow(pilot.id)).toBeNull();
   });
 
   test("an active pilot member and a comped account cannot check out", async () => {
-    const pilot = await signedIn();
+    const pilot = await signedIn("producer@example.com", { terms: false });
     await env.DB.prepare("INSERT INTO members(id, period_end, created_at) VALUES (?, ?, 0)").bind(pilot.id, Date.now() + DAY).run();
+    await api("/v1/terms", {}, pilot.token);
     expect((await api("/v1/billing/checkout", { plan: "starter" }, pilot.token)).status).toBe(409);
     await env.DB.prepare("UPDATE members SET comp = 1 WHERE id = ?").bind(pilot.id).run();
     expect(await (await api("/v1/billing/checkout", { plan: "starter" }, pilot.token)).json()).toMatchObject({ error: { code: "comp_active" } });

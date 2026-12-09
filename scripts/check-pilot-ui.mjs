@@ -407,7 +407,7 @@ await setup.getByRole('button',{name:'Sign in',exact:true}).click();
 await setup.getByLabel('Invitation code').fill('example-invite-code');
 await setup.getByRole('button',{name:'Join the free pilot'}).click();
 await setup.getByText('How do you work in Live?',{exact:true}).waitFor();
-await setup.getByText('Step 3 of 4',{exact:true}).waitFor();
+await setup.getByText('Step 3 of 3',{exact:true}).waitFor();
 await page.screenshot({path:`${artifacts}/fresh-experience.png`});
 // Choosing in Settings must move setup on too: both read App's state.
 await page.evaluate(()=>window.emitFixture('menu://settings'));

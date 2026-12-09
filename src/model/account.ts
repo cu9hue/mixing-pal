@@ -19,6 +19,7 @@ export interface AccountView {
   subscription_status?: string | null;
   cancel_at_period_end?: boolean;
   comp?: boolean;
+  free_trial?: boolean;
   trial_available?: boolean;
   manage?: boolean;
   /** Whether this account agreed to the current Terms and Privacy Policy. */
