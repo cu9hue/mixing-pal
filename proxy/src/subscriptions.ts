@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ApiError, Env, json, readText } from "./env";
 import { account, member, termsAccepted } from "./account";
-import { ALLOWANCE, BILLABLE, COMP_ALLOWANCE, COMP_PERIOD, LIVE, PAST_DUE_GRACE, Plan, TRIAL_ALLOWANCE, TRIAL_DAYS, planFor, priceFor } from "./plans";
+import { ALLOWANCE, BILLABLE, COMP_ALLOWANCE, COMP_PERIOD, LIVE, PAST_DUE_GRACE, Plan, TRIAL_ALLOWANCE, planFor, priceFor } from "./plans";
 import { stripe, verifySignature } from "./stripe";
 
 /** The fields read from a subscription, as API version 2026-09-30.endive returns it. Times are seconds. */
@@ -58,9 +58,10 @@ function grant(env: Env, memberId: string, allowance: number, periodEnd: number,
   return env.DB.prepare(`INSERT INTO members(id, allowance, period_end, created_at) SELECT ?, ?, ?, ? WHERE ${WON}
       AND NOT EXISTS (SELECT 1 FROM deletion_jobs WHERE member_id = ? AND completed_at IS NULL)
     ON CONFLICT(id) DO UPDATE SET
-      allowance = CASE WHEN members.period_end < excluded.period_end THEN excluded.allowance ELSE members.allowance END,
-      spent = CASE WHEN members.period_end < excluded.period_end THEN 0 ELSE members.spent END,
-      period_end = MAX(members.period_end, excluded.period_end)
+      allowance = CASE WHEN members.period_end < excluded.period_end OR members.trial = 1 THEN excluded.allowance ELSE members.allowance END,
+      spent = CASE WHEN members.period_end < excluded.period_end OR members.trial = 1 THEN 0 ELSE members.spent END,
+      period_end = MAX(members.period_end, excluded.period_end),
+      trial = 0
     WHERE members.comp = 0 AND members.deleted_at IS NULL`).bind(memberId, allowance, periodEnd, now, ...won, memberId);
 }
 
@@ -433,7 +434,8 @@ export async function checkout(env: Env, memberId: string, input: unknown, now =
   const synced = existing && !LIVE.has(existing.status) ? await syncCustomer(env, existing) : null;
   if (existing && (!synced || synced.billable)) return portalUrl(env, existing);
   // A pilot period still running would mix its spending into the plan's allowance.
-  if (m && m.period_end > now) throw new ApiError(409, "access_active", "Your current access hasn't ended yet.");
+  // A no-card free trial (m.trial === 1) can subscribe at any time and resets on payment.
+  if (m && !m.trial && m.period_end > now) throw new ApiError(409, "access_active", "Your current access hasn't ended yet.");
   // A new subscription needs the current Terms first. Checked before any customer is made at Stripe.
   if (!await termsAccepted(env, memberId)) throw new ApiError(409, "terms_required", "Agree to the Terms and the Privacy Policy to continue.");
   let row = existing;
@@ -447,14 +449,11 @@ export async function checkout(env: Env, memberId: string, input: unknown, now =
   }
   // Sign-in refuses an account being deleted; this catches a deletion requested while Stripe answered.
   if (await env.DB.prepare("SELECT 1 FROM deletion_jobs WHERE member_id = ? AND completed_at IS NULL").bind(memberId).first()) throw denied();
-  // Read after the sync, which marks the trial used once Stripe lists any subscription for the customer.
-  // A found customer with none was made by a try that failed before its row was stored, and still gets the trial.
-  const trial = !m && ((await subscriptionRow(env, memberId)) ?? row).trial_used !== 1;
+  // The 7-day free trial happens upfront without a card, so Checkout always starts the chosen paid plan immediately.
   const session = await stripe<{ url: string }>(env, "POST", "/checkout/sessions", {
     mode: "subscription", customer: row.stripe_customer_id, client_reference_id: memberId,
     line_items: [{ price: priceFor(env, plan), quantity: 1 }],
-    subscription_data: { metadata: { member_id: memberId },
-      ...(trial ? { trial_period_days: TRIAL_DAYS, trial_settings: { end_behavior: { missing_payment_method: "cancel" } } } : {}) },
+    subscription_data: { metadata: { member_id: memberId } },
     // Cards only, so a payment settles at once. Apple Pay and Google Pay are card payments.
     allowed_payment_method_types: ["card"],
     payment_method_collection: "always", automatic_tax: { enabled: true }, customer_update: { address: "auto" },
@@ -541,8 +540,8 @@ export async function comp(env: Env, email: string, now = Date.now()): Promise<{
   const m = await member(env, user.id);
   if (m?.revoked || m?.deleted_at) throw new ApiError(409, "access_denied", "This account is revoked or deleted.");
   await withoutSubscription(env, user.id, () => env.DB.prepare(`INSERT INTO members(id, allowance, period_end, created_at, comp) VALUES (?, ?, ?, ?, 1)
-    ON CONFLICT(id) DO UPDATE SET comp = 1, allowance = excluded.allowance,
-      spent = CASE WHEN members.period_end <= ? THEN 0 ELSE members.spent END,
+    ON CONFLICT(id) DO UPDATE SET comp = 1, trial = 0, allowance = excluded.allowance,
+      spent = CASE WHEN members.period_end <= ? OR members.trial = 1 THEN 0 ELSE members.spent END,
       period_end = MAX(members.period_end, excluded.period_end)`)
     .bind(user.id, COMP_ALLOWANCE, now + COMP_PERIOD, now, now).run());
   return { member_id: user.id };

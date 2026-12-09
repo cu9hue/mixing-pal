@@ -544,7 +544,7 @@ export function Conversation({
     : view?.access !== "active" ? { text: "Check your account access.", settings: true }
     : view.service_paused ? { text: "Model access is paused on our side. Try again later.", settings: false }
     : (view.reserved_micro_usd ?? 0) > 0 ? { text: "Checking the last request’s usage. Please wait.", settings: false }
-    : { text: view.subscription_status === "trialing" ? "Your trial usage is used up."
+    : { text: view.subscription_status === "trialing" || view.free_trial ? "Your trial usage is used up."
       : view.plan || view.comp ? "This month's usage is used up." : "Your pilot usage is used up.", settings: true };
   const loadingSet = key === null || (next !== null && classify(key, next, busy) === "switch");
 

@@ -21,8 +21,8 @@ function render(step: SetupStep, opts: { access?: Access; experience?: Experienc
 
 describe("setup", () => {
   it.each([
-    ["account", "Step 1 of 4"], ["install", "Step 2 of 4"], ["open_live", "Step 2 of 4"],
-    ["control_surface", "Step 2 of 4"], ["connected", "Step 3 of 4"], ["plan", "Step 4 of 4"],
+    ["account", "Step 1 of 3"], ["install", "Step 2 of 3"], ["open_live", "Step 2 of 3"],
+    ["control_surface", "Step 2 of 3"], ["connected", "Step 3 of 3"], ["plan", "Step 4 of 4"],
   ] as const)("labels %s as %s", (step, label) => {
     const access = step === "account" ? "signed_out" : step === "plan" ? "plan_required" : "active";
     expect(render(step, { access })).toContain(`>${label}</div>`);
@@ -37,10 +37,11 @@ describe("setup", () => {
   });
 
   it("counts the invite code as part of step 1", () => {
-    expect(render("account", { access: "invitation_required" })).toContain(">Step 1 of 4</div>");
+    expect(render("account", { access: "invitation_required" })).toContain(">Step 1 of 3</div>");
   });
 
-  it("draws four ticks", () => {
+  it("draws three ticks on first-run steps and four when picking a plan", () => {
+    expect(render("connected").match(/class="setup__tick/g)).toHaveLength(3);
     expect(render("plan", { access: "plan_required" }).match(/class="setup__tick/g)).toHaveLength(4);
   });
 

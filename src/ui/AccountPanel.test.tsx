@@ -468,3 +468,19 @@ it("a revoked account says so first, before the sharing choice", () => {
   expect(document.querySelector(".account__title")?.nextElementSibling?.contains(revoked)).toBe(true);
   expect(revoked.compareDocumentPosition(screen.getByRole("checkbox")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+it("shows trial status and lets a no-card free trial member subscribe immediately", async () => {
+  vi.mocked(invoke).mockResolvedValue({ opened: true });
+  const end = Date.UTC(2026, 11, 16);
+  render(<AccountPanel account={signedIn({
+    free_trial: true,
+    remaining_micro_usd: 500_000,
+    allowance_micro_usd: 1_000_000,
+    period_end: end,
+  })} />);
+  expect(planLine()).toBe(`Free trial · trial ends ${day(end)}`);
+  expect(screen.getByRole("meter", { name: "Trial usage" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Pick a plan. It starts today." })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Subscribe" }));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("account_billing", { action: "checkout", plan: "starter" }));
+});

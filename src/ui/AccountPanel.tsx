@@ -10,13 +10,14 @@ import "./AccountPanel.css";
 
 function planLabel(view: AccountView): string {
   if (view.comp) return "Free access";
+  if (view.free_trial) return "Free trial";
   if (!view.plan) return "Free pilot access";
   const name = view.plan === "pro" ? "Pro" : "Starter";
   return view.subscription_status === "trialing" ? `${name} · free trial` : name;
 }
 
 function usageLabel(view: AccountView): string {
-  if (view.subscription_status === "trialing") return "Trial usage";
+  if (view.subscription_status === "trialing" || view.free_trial) return "Trial usage";
   return view.plan || view.comp ? "Usage this month" : "Pilot usage";
 }
 
@@ -30,6 +31,7 @@ function shareLeft(view: AccountView): number {
 
 function dateWord(view: AccountView): string {
   if (view.comp) return "resets";
+  if (view.free_trial) return "trial ends";
   if (!view.plan) return "until";
   if (view.subscription_status === "trialing") return "trial ends";
   if (view.subscription_status === "past_due") return "access until";
@@ -216,6 +218,10 @@ export function AccountPanel({ account, onboarding = false }: { account: Account
               : "The remaining allowance cannot cover another request."}</div>}
           </div>
         </div>
+        {view.free_trial && <div className="account__group">
+          <PlanPicker trial={false} terms={view.terms_accepted !== true} busy={busy || operations.install}
+            onPick={(plan) => billing("checkout", plan)} />
+        </div>}
         {(wayUp || view.subscription_status === "past_due") && <div className="account__group">
           {wayUp === "start-now" && <>
             <div className="account__actions">

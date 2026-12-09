@@ -42,11 +42,12 @@ export function Setup({
   onExit?: () => void;
 }) {
   const here = TICK[step];
+  const ticks = step === "plan" ? [0, 1, 2, 3] : [0, 1, 2];
 
   return (
     <div className="setup" data-tauri-drag-region>
       <div className="setup__bar">
-        {[0, 1, 2, 3].map((i) => (
+        {ticks.map((i) => (
           <span
             key={i}
             className={`setup__tick ${
@@ -70,7 +71,7 @@ export function Setup({
         )}
         {step === "account" && (
           <>
-            <div className="setup__label">Step 1 of 4</div>
+            <div className="setup__label">Step 1 of 3</div>
             <AccountPanel account={account} onboarding />
           </>
         )}

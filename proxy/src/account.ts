@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ApiError, CAPTURE_VERSION, DAY, Env, TERMS_VERSION, hash, json } from "./env";
 import { settleExpired } from "./ledger";
+import { TRIAL_ALLOWANCE, TRIAL_DAYS } from "./plans";
 import { RESERVATION } from "./policy";
 
 export interface Member {
@@ -15,17 +16,34 @@ export interface Member {
   deleted_at: number | null;
   recovery_required: number;
   comp: number;
+  trial: number;
 }
 
 export async function member(env: Env, id: string): Promise<Member | null> {
   return env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first<Member>();
 }
 
+/**
+ * Grants a one-time 7-day free trial with no card required after the account accepts Terms.
+ * Skips any account that already has a member row, a past/live subscription, or a pending deletion.
+ */
+async function grantFreeTrial(env: Env, id: string, now = Date.now()): Promise<void> {
+  if (env.BILLING_ENABLED !== "true") return;
+  await env.DB.prepare(`INSERT INTO members(id, allowance, period_end, created_at, trial)
+    SELECT ?, ?, ?, ?, 1
+    WHERE EXISTS (SELECT 1 FROM "user" WHERE id = ?)
+      AND NOT EXISTS (SELECT 1 FROM members WHERE id = ?)
+      AND NOT EXISTS (SELECT 1 FROM subscriptions WHERE member_id = ? AND (status != 'none' OR trial_used = 1))
+      AND NOT EXISTS (SELECT 1 FROM deletion_jobs WHERE member_id = ? AND completed_at IS NULL)
+    ON CONFLICT(id) DO NOTHING`)
+    .bind(id, TRIAL_ALLOWANCE, now + TRIAL_DAYS * DAY, now, id, id, id, id).run();
+}
+
 export async function account(env: Env, id: string, modern = false): Promise<Response> {
   // The app polls this; settling expired calls here unblocks the producer without waiting for cron.
   try { await settleExpired(env, Date.now()); }
   catch { console.error(JSON.stringify({ event: "account_cleanup_failed", member_id: id })); }
-  const [m, user, budget, latestConsent, sub, terms] = await Promise.all([
+  const [initialMember, user, budget, latestConsent, sub, terms] = await Promise.all([
     member(env, id),
     env.DB.prepare('SELECT email FROM "user" WHERE id = ?').bind(id).first<{ email: string }>(),
     env.DB.prepare("SELECT paused, recovery_required, allowance, spent, reserved FROM budget")
@@ -36,17 +54,23 @@ export async function account(env: Env, id: string, modern = false): Promise<Res
       .bind(id).first<{ plan: string | null; status: string; cancel_at_period_end: number; trial_used: number }>(),
     termsAccepted(env, id),
   ]);
+  const billing = env.BILLING_ENABLED === "true";
+  let m = initialMember;
+  if (billing && !m && terms) {
+    await grantFreeTrial(env, id);
+    m = await member(env, id);
+  }
+  const now = Date.now();
   const budgetShort = !budget || budget.allowance - budget.spent - budget.reserved < RESERVATION;
   const servicePaused = env.INFERENCE_ENABLED !== "true" || !env.OPENROUTER_KEY || !budget || budgetShort
     || Boolean(budget.paused || budget.recovery_required || m?.recovery_required);
-  const billing = env.BILLING_ENABLED === "true";
   // Older apps know only expired; they cannot show plans.
   const ended = billing && modern ? "plan_required" : "expired";
   return json({ id, email: user?.email ?? "", access: !m ? (billing ? ended : "invitation_required")
-    : m.revoked || m.deleted_at ? "revoked" : m.period_end <= Date.now() ? ended : "active",
+    : m.revoked || m.deleted_at ? "revoked" : m.period_end <= now ? ended : "active",
     remaining_micro_usd: m ? Math.max(0, m.allowance - m.spent - m.reserved) : 0,
     allowance_micro_usd: m?.allowance ?? 0,
-    can_ask: Boolean(!servicePaused && m && !m.revoked && !m.deleted_at && m.period_end > Date.now()
+    can_ask: Boolean(!servicePaused && m && !m.revoked && !m.deleted_at && m.period_end > now
       && m.allowance - m.spent - m.reserved >= RESERVATION),
     service_paused: servicePaused,
     reserved_micro_usd: m?.reserved ?? 0, period_end: m?.period_end ?? null,
@@ -55,7 +79,8 @@ export async function account(env: Env, id: string, modern = false): Promise<Res
     consent_epoch: m?.consent_epoch ?? 0,
     plan: sub?.plan ?? null, subscription_status: sub && sub.status !== "none" ? sub.status : null,
     cancel_at_period_end: sub?.cancel_at_period_end === 1, comp: m?.comp === 1,
-    trial_available: !m && sub?.trial_used !== 1, manage: Boolean(sub && sub.status !== "none"),
+    free_trial: Boolean(m?.trial === 1 && m.period_end > now && !sub?.plan && !m.comp),
+    trial_available: false, manage: Boolean(sub && sub.status !== "none"),
     consent_version: CAPTURE_VERSION, terms_accepted: terms, training: false });
 }
 
@@ -68,6 +93,7 @@ export async function termsAccepted(env: Env, id: string): Promise<boolean> {
 export async function acceptTerms(env: Env, id: string, modern = false): Promise<Response> {
   await env.DB.prepare("INSERT INTO terms_acceptances(member_id, version, accepted_at) VALUES (?, ?, ?)")
     .bind(id, TERMS_VERSION, Date.now()).run();
+  await grantFreeTrial(env, id);
   return account(env, id, modern);
 }
 
