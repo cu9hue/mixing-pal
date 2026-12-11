@@ -134,7 +134,7 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_clip_notes",
-                "description": "MIDI notes in one session-view clip (slot indices come from get_clips; use get_selected_clip for the open clip). Returns notes with authoritative Ableton pitch label (note), clip_position (1-based bar.beat.sixteenth counting the signature's denominator unit; +/- remainder is microtiming/swing), duration_notation, velocity, mute (muted notes do not sound), probability (<1 plays on that share of passes), groove when assigned, loop_region, and pre_midi_effects. On a Drum Rack track, adds pad names, drum_pattern, and unused_pads. Output pages at 1024 notes via next_note_offset; clip_changed means discard and retry.",
+                "description": "MIDI notes in one session-view clip (slot indices come from get_clips; use get_selected_clip for the open clip). Returns notes with authoritative Ableton pitch label (note), clip_position (1-based bar.beat.sixteenth counting the signature's denominator unit; +/- remainder is microtiming/swing), duration_notation, velocity, mute (muted notes do not sound), probability (<1 plays on that share of passes), groove when assigned, loop_region, and pre_midi_effects. On a Drum Rack track, adds pad names, drum_pattern, and unused_pads; on melodic tracks, adds pitch_summary. Output pages at 1024 notes via next_note_offset; clip_changed means discard and retry.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -182,7 +182,7 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_arrangement_notes",
-                "description": "MIDI notes of one arrangement clip (index comes from get_arrangement; use get_selected_clip for the open clip). Includes start_position and end_position, the first position after the clip, duration_notation, and positions counting the signature's denominator unit (+/- remainder is microtiming/swing). When view is played, notes lists every sounding pass in song order with timeline_position, clip_position, pass, loop summary, and muted_notes separately (edits apply to clip_position across every pass unless split/consolidated). When view is source (>256 played notes, muted, or paged), notes lists source notes once with timeline_position where the note first sounds in the song (notes without it never sound). Includes groove when assigned, pre_midi_effects, and on Drum Rack tracks pad names, drum_pattern, and unused_pads. Supply start_beats/end_beats to slice a section; page source view via next_note_offset.",
+                "description": "MIDI notes of one arrangement clip (index comes from get_arrangement; use get_selected_clip for the open clip). Includes start_position and end_position, the first position after the clip, duration_notation, and positions counting the signature's denominator unit (+/- remainder is microtiming/swing). When view is played, notes lists every sounding pass in song order with timeline_position, clip_position, pass, loop summary, and muted_notes separately (edits apply to clip_position across every pass unless split/consolidated). When view is source (>256 played notes, muted, or paged), notes lists source notes once with timeline_position where the note first sounds in the song (notes without it never sound). Includes groove when assigned, pre_midi_effects, and on Drum Rack tracks pad names, drum_pattern, and unused_pads (on melodic tracks adds pitch_summary). Supply start_beats/end_beats to slice a section; page source view via next_note_offset.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -296,7 +296,7 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_selected_clip",
-                "description": "Reads the clip currently open in Live's Clip View in one call (Arrangement or Session, MIDI or audio). Call this first when the producer asks about this clip, my groove, my pattern, or what is selected. Returns full notes + drum_pattern (MIDI) or sample analysis (audio) plus a selected_clip header, or missing_reason no_clip_open.",
+                "description": "Reads the clip currently open in Live's Clip View in one call (Arrangement or Session, MIDI or audio). Call this first when the producer asks about this clip, my groove, my pattern, or what is selected. Returns full notes + drum_pattern or pitch_summary (MIDI) or sample analysis (audio) plus a selected_clip header, or missing_reason no_clip_open.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -828,7 +828,12 @@ fn pass_words(
     let period = region.end_beats - region.start_beats;
     let bars = period / beats_per_bar;
     let size = if (bars - bars.round()).abs() < 1e-9 { format!("{}-bar", bars.round()) } else { format!("{period}-beat") };
-    let times = if passes == 1 { "once".to_owned() } else { format!("{passes} times") };
+    // Spell out total passes vs repeat count so "played 2 times" is not paraphrased as "repeated twice".
+    let times = match passes {
+        1 => "once (0 repeats)".to_owned(),
+        2 => "2 times total (plays once, repeats once)".to_owned(),
+        n => format!("{n} times total (plays once, repeats {} times)", n - 1),
+    };
     // A pass that does not hold the whole loop does not play all of it.
     let mut partial = Vec::new();
     if marker > region.start_beats + 1e-9 && marker < region.end_beats {
@@ -872,6 +877,7 @@ fn add_loop_passes(
     };
     let passes = loop_pass_count(start, length, marker, region);
     payload["loop_passes"] = json!(passes);
+    payload["loop_repeats"] = json!(passes.saturating_sub(1));
     if let Some(summary) = signature.and_then(|signature| loop_summary(notes, signature, start, length, marker, passes, region)) {
         payload["loop"] = json!(summary);
     }
@@ -987,10 +993,13 @@ fn arrangement_notes_payload(
         });
     }
     if let Some(region) = &result.notes.loop_region {
-        let period = region.end_beats - region.start_beats;
-        payload["repeats_every_beats"] = json!(period);
-        if let Some(bars) = signature.and_then(beats_per_bar) {
-            payload["repeats_every_bars"] = json!(period / bars);
+        // Omit repeats_every_* when the placement plays only one pass and never wraps.
+        if payload["loop_passes"].as_u64().is_none_or(|p| p > 1) {
+            let period = region.end_beats - region.start_beats;
+            payload["repeats_every_beats"] = json!(period);
+            if let Some(bars) = signature.and_then(beats_per_bar) {
+                payload["repeats_every_bars"] = json!(period / bars);
+            }
         }
     }
     (payload, trimmed)
@@ -1429,6 +1438,60 @@ fn add_drum_pad_context(
     if !unused.is_empty() {
         payload["unused_pads"] = json!(unused);
     }
+}
+
+/// Summarizes the sounding pitch range of non-drum MIDI clips with explicit MIDI
+/// numbers and Ableton's middle-C anchor (C3 = MIDI 60) so register comparisons
+/// do not confuse Ableton octaves with scientific pitch (C4 = MIDI 60).
+fn add_pitch_summary(payload: &mut serde_json::Value, is_drum_rack: bool) {
+    if is_drum_rack {
+        return;
+    }
+    let Some(notes) = payload.get("notes").and_then(|v| v.as_array()) else {
+        return;
+    };
+    let is_arrangement_source = payload.get("view").and_then(|v| v.as_str()) == Some("source");
+    let placement_unplaceable = payload
+        .get("view_reason")
+        .and_then(|v| v.as_str())
+        .is_some_and(|r| r.contains("cannot be placed"));
+    let can_filter_by_timeline = is_arrangement_source
+        && !placement_unplaceable
+        && (payload.get("time_signature").is_some()
+            && payload.get("source_start_beats").and_then(|v| v.as_f64()).is_some()
+            || notes.iter().any(|n| n.get("timeline_position").is_some()));
+
+    let mut pitches = std::collections::BTreeSet::new();
+    for item in notes {
+        if item.get("mute").and_then(|v| v.as_bool()) == Some(true) {
+            continue;
+        }
+        if item.get("probability").and_then(|v| v.as_f64()).is_some_and(|p| p <= 0.0) {
+            continue;
+        }
+        if can_filter_by_timeline && item.get("timeline_position").is_none() {
+            continue;
+        }
+        if let Some(pitch) = item.get("pitch").and_then(|v| v.as_i64()).and_then(|p| i32::try_from(p).ok()) {
+            pitches.insert(pitch);
+        }
+    }
+    let (Some(&min_pitch), Some(&max_pitch)) = (pitches.first(), pitches.last()) else {
+        return;
+    };
+    let mut summary = json!({
+        "lowest": format!("{} (MIDI {min_pitch})", clip_notes::ableton_note_name(min_pitch)),
+        "highest": format!("{} (MIDI {max_pitch})", clip_notes::ableton_note_name(max_pitch)),
+        "span_semitones": max_pitch - min_pitch,
+        "ableton_middle_c": "C3 (MIDI 60)",
+    });
+    if pitches.len() <= 24 {
+        let distinct: Vec<String> = pitches.iter().map(|&p| clip_notes::ableton_note_name(p)).collect();
+        summary["distinct_notes"] = json!(distinct);
+    } else {
+        summary["distinct_pitch_count"] = json!(pitches.len());
+    }
+    payload["pitch_summary"] = summary;
 }
 
 /// Top-level MIDI effects that are on, ahead of the first instrument. A
@@ -1883,6 +1946,7 @@ async fn run_clip_notes(
             }
             add_pre_midi_effects(&mut payload, inst.pre_midi_effects);
             add_drum_pad_context(&mut payload, &inst.drum_pads);
+            add_pitch_summary(&mut payload, !inst.drum_pads.is_empty());
             ToolResult::live(payload, joined_reason(notes.missing_reason, trimmed))
         }
         Err(QueryError::NoReply) => ToolResult::missing("no_reply"),
@@ -1933,6 +1997,7 @@ async fn run_arrangement_notes(
             }
             add_pre_midi_effects(&mut payload, inst.pre_midi_effects);
             add_drum_pad_context(&mut payload, &inst.drum_pads);
+            add_pitch_summary(&mut payload, !inst.drum_pads.is_empty());
             ToolResult::live(payload, joined_reason(missing_reason, trimmed))
         }
         Err(arrangement::ArrangementNotesError::NotMidi) => {
@@ -3126,15 +3191,16 @@ mod tests {
         let mut payload = json!({});
         add_loop_passes(&mut payload, &bass_loop(4.0, &[]), Some((4, 4)), 4.0, 8.0);
         assert_eq!(payload, json!({
-            "loop": "a 1-bar loop of 4 notes played 2 times, bars 2-3",
-            "loop_passes": 2, "loop_pass_starts": ["2.1.1", "3.1.1"],
+            "loop": "a 1-bar loop of 4 notes played 2 times total (plays once, repeats once), bars 2-3",
+            "loop_passes": 2, "loop_repeats": 1, "loop_pass_starts": ["2.1.1", "3.1.1"],
         }));
         let mut once = json!({});
         add_loop_passes(&mut once, &bass_loop(4.0, &[2.0]), Some((4, 4)), 4.0, 4.0);
-        assert_eq!(once["loop"], json!("a 1-bar loop of 3 notes played once, bar 2"));
+        assert_eq!(once["loop"], json!("a 1-bar loop of 3 notes played once (0 repeats), bar 2"));
+        assert_eq!(once["loop_repeats"], json!(0));
         let mut odd = json!({});
         add_loop_passes(&mut odd, &bass_loop(4.0, &[]), Some((7, 8)), 0.0, 7.0);
-        assert_eq!(odd["loop"], json!("a 4-beat loop of 4 notes played 2 times, bars 1-2; the last pass is cut short"));
+        assert_eq!(odd["loop"], json!("a 4-beat loop of 4 notes played 2 times total (plays once, repeats once), bars 1-2; the last pass is cut short"));
     }
 
     #[test]
@@ -3163,7 +3229,8 @@ mod tests {
         let mut payload = json!({});
         add_loop_passes(&mut payload, &bass_loop(4.0, &[]), Some((4, 4)), 0.0, 400.0);
         assert_eq!(payload["loop_passes"], json!(100));
-        assert_eq!(payload["loop"], json!("a 1-bar loop of 4 notes played 100 times, bars 1-100"));
+        assert_eq!(payload["loop_repeats"], json!(99));
+        assert_eq!(payload["loop"], json!("a 1-bar loop of 4 notes played 100 times total (plays once, repeats 99 times), bars 1-100"));
         assert_eq!(payload["loop_pass_starts"].as_array().unwrap().len(), MAX_LISTED_PASSES);
     }
 
@@ -3176,7 +3243,7 @@ mod tests {
         assert_eq!(at, ["A1", "E2", "G2"]);
         let mut payload = json!({});
         add_loop_passes(&mut payload, &clip, Some((4, 4)), 4.0, 4.0);
-        assert_eq!(payload["loop"], json!("a 1-bar loop of 3 notes played once, bar 2"));
+        assert_eq!(payload["loop"], json!("a 1-bar loop of 3 notes played once (0 repeats), bar 2"));
     }
 
     #[test]
@@ -3184,7 +3251,7 @@ mod tests {
         let region = clip_notes::LoopRegion { start_beats: 0.0, end_beats: 4.0 };
         let words = pass_words((4, 4), 152.0, 14.0, 0.0, 4, &region).unwrap();
         assert_eq!((words.size.as_str(), words.times.as_str(), words.span.as_str(), words.partial.as_str()),
-            ("1-bar", "4 times", "bars 39-42", "; the last pass is cut short"));
+            ("1-bar", "4 times total (plays once, repeats 3 times)", "bars 39-42", "; the last pass is cut short"));
         assert_eq!(bar_span(4.0, 4.0, 4.0), "bar 2");
     }
 
@@ -3197,10 +3264,10 @@ mod tests {
         assert_eq!(played.len(), 1);
         let mut payload = json!({});
         add_loop_passes(&mut payload, &clip, Some((4, 4)), 0.0, 1.0);
-        assert_eq!(payload["loop"], json!("a 1-bar loop of 4 notes played once, bar 1; the first pass starts mid-loop"));
+        assert_eq!(payload["loop"], json!("a 1-bar loop of 4 notes played once (0 repeats), bar 1; the first pass starts mid-loop"));
         let mut both = json!({});
         add_loop_passes(&mut both, &clip, Some((4, 4)), 0.0, 6.0);
-        assert_eq!(both["loop"], json!("a 1-bar loop of 4 notes played 3 times, bars 1-2; the first pass starts mid-loop and the last pass is cut short"));
+        assert_eq!(both["loop"], json!("a 1-bar loop of 4 notes played 3 times total (plays once, repeats 2 times), bars 1-2; the first pass starts mid-loop and the last pass is cut short"));
     }
 
     fn placed(clip: clip_notes::ClipNotes, muted: bool) -> arrangement::ArrangementClipNotes {
@@ -3240,7 +3307,46 @@ mod tests {
     fn a_later_page_still_describes_the_whole_loop() {
         let (payload, _) = arrangement_notes_payload(placed(bass_loop(4.0, &[]), false), Some((4, 4)), 3, None);
         assert_eq!(payload["count"], 1);
-        assert_eq!(payload["loop"], json!("a 1-bar loop of 4 notes played 2 times, bars 2-3"));
+        assert_eq!(payload["loop"], json!("a 1-bar loop of 4 notes played 2 times total (plays once, repeats once), bars 2-3"));
+    }
+
+    #[test]
+    fn single_pass_looping_clip_omits_repeats_every_fields() {
+        let mut clip = placed(bass_loop(8.0, &[]), false);
+        clip.length = 8.0;
+        clip.loop_region = Some(arrangement::LoopRegion { start_beats: 0.0, end_beats: 8.0 });
+        clip.notes.loop_region = Some(clip_notes::LoopRegion { start_beats: 0.0, end_beats: 8.0 });
+        let (payload, _) = arrangement_notes_payload(clip, Some((4, 4)), 0, None);
+        assert_eq!(payload["loop_passes"], json!(1));
+        assert_eq!(payload["loop_repeats"], json!(0));
+        assert!(payload.get("repeats_every_beats").is_none(), "{payload}");
+        assert!(payload.get("repeats_every_bars").is_none(), "{payload}");
+    }
+
+    #[test]
+    fn pitch_summary_reports_ableton_range_and_skips_drum_racks_and_muted_notes() {
+        let mut melodic = json!({
+            "view": "played",
+            "notes": [
+                { "pitch": 48, "note": "C2", "velocity": 100.0 },
+                { "pitch": 50, "note": "D2", "velocity": 100.0 },
+                { "pitch": 47, "note": "B1", "velocity": 100.0 },
+                { "pitch": 24, "note": "C0", "mute": true, "velocity": 100.0 },
+                { "pitch": 72, "note": "C4", "probability": 0.0, "velocity": 100.0 },
+            ],
+        });
+        add_pitch_summary(&mut melodic, false);
+        assert_eq!(melodic["pitch_summary"], json!({
+            "lowest": "B1 (MIDI 47)",
+            "highest": "D2 (MIDI 50)",
+            "span_semitones": 3,
+            "distinct_notes": ["B1", "C2", "D2"],
+            "ableton_middle_c": "C3 (MIDI 60)",
+        }));
+
+        let mut drums = json!({ "view": "played", "notes": [{ "pitch": 36, "note": "C1" }] });
+        add_pitch_summary(&mut drums, true);
+        assert!(drums.get("pitch_summary").is_none());
     }
 
     #[test]

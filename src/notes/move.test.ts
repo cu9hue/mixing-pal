@@ -42,4 +42,12 @@ describe("moveLabel", () => {
     expect(move).toBe("«Pad», mud: cut 300 Hz");
     expect(answer).toBe("Cut it.");
   });
+
+  it("parses and strips a single-line move block with a glitched closing fence", () => {
+    const raw = "Cut it.\n\n```move «Pad», mud: cut 300 Hz ``)";
+    expect(moveLabel(raw)).toEqual({
+      answer: "Cut it.",
+      move: "«Pad», mud: cut 300 Hz",
+    });
+  });
 });

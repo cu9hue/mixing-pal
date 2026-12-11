@@ -83,4 +83,25 @@ describe("termsList", () => {
     expect(out.answer).toBe("Cut it.\n```move\n«Pad», mud: cut 300 Hz\n```");
     expect(out.terms).toHaveLength(1);
   });
+
+  it("parses and strips a single-line terms block with a glitched closing fence", () => {
+    const raw = "Play bars 1-4.\n\n```terms Register: The pitch range a set of notes occupies. ``)";
+    expect(termsList(raw)).toEqual({
+      answer: "Play bars 1-4.",
+      terms: [{ term: "Register", meaning: "The pitch range a set of notes occupies." }],
+    });
+  });
+
+  it("parses and strips a multi-line terms block closed with two backticks", () => {
+    const raw = "Two triads.\n```terms\nTriad: Three notes played together.\n``";
+    expect(termsList(raw)).toEqual({
+      answer: "Two triads.",
+      terms: [{ term: "Triad", meaning: "Three notes played together." }],
+    });
+  });
+
+  it("does not swallow a following fenced block when terms is unclosed", () => {
+    const raw = "Cut it.\n```terms\nRatio: how hard\n```move\n«Pad», mud: cut 300 Hz\n```";
+    expect(termsList(raw)).toEqual({ answer: raw, terms: [] });
+  });
 });
