@@ -104,11 +104,8 @@ def _sample_name(chain, depth=0, max_depth=3):
 
 
 def chains_of(device, resolve_samples=True):
-    """Every chain in a rack, as (chain, note, name, mute, solo, sample_name).
-
-    Pass resolve_samples=False when paging so sample paths are only read for
-    chains inside the emitted window (chain_record resolves them lazily).
-    """
+    """Rack chains as (chain, note, name, mute, solo, sample_name).
+    Pass resolve_samples=False when paging so chain_record resolves samples lazily."""
     if getattr(device, "can_have_drum_pads", False):
         entries = []
         for pad in device.drum_pads:

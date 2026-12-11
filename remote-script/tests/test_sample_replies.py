@@ -191,7 +191,6 @@ class SimplerReplyTests(unittest.TestCase):
                  start_time=0.0, end_time=10.0)
         reply = sr.clip_reply(KEY, c, True, 120.0)
         self.assertEqual(reply[12:17], (1, 2.0, 6.0, 2000, 6000))
-        # When end_marker extends past trimmed loop_end, clamp to loop_end.
         trimmed = clip(looping=False, start_marker=0.0, end_marker=16.0, loop_start=0.0, loop_end=4.0,
                        start_time=0.0, end_time=10.0)
         trimmed_reply = sr.clip_reply(KEY, trimmed, True, 120.0)

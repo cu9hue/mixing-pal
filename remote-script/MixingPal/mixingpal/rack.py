@@ -7,7 +7,6 @@ from .rack_paths import NAME_CAP, build_window, chain_record, chains_of, parse_p
 
 
 def _sidechain_source(device):
-    """Readable sidechain routing source when a device exposes one, else ''."""
     try:
         rt = getattr(device, "input_routing_type", None)
         rt_name = str(getattr(rt, "display_name", "") or "") if rt is not None else ""

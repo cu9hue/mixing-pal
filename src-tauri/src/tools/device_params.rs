@@ -117,14 +117,8 @@ fn decode_strings(reply: &[OscType], expect_start: usize, span: usize) -> Option
     (out.len() <= span).then_some(out)
 }
 
-/// Serializes concurrent parameter reads targeting the same `(track, path)`.
-///
-/// The ranged parameter addresses are `KeyArity::Args(3)` on `(track, path,
-/// start)` without `span`. Two concurrent reads of one device with different
-/// spans (e.g. an unfiltered 256-param page alongside a filtered full scan, or
-/// a halved retry) would otherwise join on `(track, path, start)` and cross-
-/// deliver mismatched spans. Weak entries reclaim themselves once no caller
-/// holds the lock, while reads on different devices remain fully concurrent.
+/// Serializes reads of the same `(track, path)` because ranged addresses key on
+/// `(track, path, start)` without `span`, so concurrent differing spans collide.
 fn device_lock(track: i32, path: &DevicePath) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<(i32, String), Weak<tokio::sync::Mutex<()>>>>> =
         OnceLock::new();
@@ -174,8 +168,6 @@ async fn fetch_filtered_window(
     if matching.is_empty() {
         return Ok(Some(Vec::new()));
     }
-    // Phase 2: fetch formatted values and automation states only for windows
-    // that actually matched.
     let (values, states) = tokio::join!(
         q.query(
             "/live/device/get/parameters/value_string_range",
@@ -284,11 +276,8 @@ pub(crate) struct DeviceIdentity {
     pub sidechain_source: Option<String>,
 }
 
-/// `(track, path, name, num_parameters[, class_name, is_active, sidechain_source])`
-/// from `/live/mixingpal/get/device/identity`.
-///
-/// The name and optional strings are fenced here rather than at the call site:
-/// they are producer- or plugin-controlled text and go straight into a prompt.
+/// Decodes `/live/mixingpal/get/device/identity` and fences producer/plugin
+/// strings here because they go straight into prompts.
 pub(crate) fn decode_identity(reply: &[OscType]) -> Option<DeviceIdentity> {
     let name = match reply.get(2)? {
         OscType::String(s) => fence(s),
@@ -322,7 +311,6 @@ pub(crate) fn decode_identity(reply: &[OscType]) -> Option<DeviceIdentity> {
     })
 }
 
-/// The device's identity, or `None` for anything this decoder will not vouch for.
 pub(crate) async fn device_identity(
     q: &LiveQuery,
     track: i32,
@@ -340,8 +328,6 @@ pub(crate) async fn device_identity(
     .and_then(decode_identity)
 }
 
-/// Fetches one device's parameters, paged, optionally filtered by case-insensitive
-/// substring against parameter names.
 #[cfg(any(test, feature = "bench"))]
 pub async fn get_device_params(
     q: &Arc<LiveQuery>,
@@ -369,9 +355,8 @@ pub async fn get_device_params_filtered(
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase);
 
-    // No reply here is also how "there is no device at that path" arrives:
-    // the Remote Script raises inside Live and sends nothing, which is
-    // byte-identical to a lost reply.
+    // Missing paths also produce NoReply: the Remote Script raises inside Live
+    // and sends nothing, which is byte-identical to a lost reply.
     let Some(identity) = device_identity(&q, track, path, timeout).await else {
         return Err(QueryError::NoReply);
     };
@@ -401,9 +386,8 @@ pub async fn get_device_params_filtered(
     let mut earliest_uncompleted: Option<usize> = (end < total).then_some(end);
 
     while !queue.is_empty() {
-        // When a filtered scan already collected > MAX_PARAMS matches, drop any
-        // queued windows strictly past the cutoff while still running earlier
-        // retries so no gap can open before the cutoff.
+        // Drop queued windows past the match cutoff while keeping earlier
+        // retries so no gap can open before `cutoff`.
         if let Some(cutoff) = first_dropped_index {
             queue.retain(|&(start, _)| start < cutoff);
             if queue.is_empty() {
@@ -1184,7 +1168,6 @@ mod tests {
     async fn filter_hitting_cap_returns_exact_resume_offset_and_pages_cleanly() {
         let (q, _, _guard) = fake_live(fake(400)).await;
         let path = path0();
-        // Every parameter name contains "param", so all 400 match.
         let page1 = get_device_params_filtered(q.clone(), 0, &path, 0, Some("param"), FAST)
             .await
             .unwrap();

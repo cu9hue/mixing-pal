@@ -1,7 +1,5 @@
--- Allow up to 8 rounds per turn (matching MAX_ROUNDS in proxy/src/policy.ts and
--- MAX_ROUND_TRIPS in src/agent/loop.ts). SQLite cannot alter a CHECK constraint
--- in place, so rebuild `requests` with defer_foreign_keys and recreate its
--- indexes and triggers verbatim.
+-- Raise the round cap to 8 (matching MAX_ROUNDS and MAX_ROUND_TRIPS).
+-- SQLite cannot alter CHECK constraints in place, so rebuild `requests`.
 PRAGMA defer_foreign_keys = ON;
 
 CREATE TABLE requests_new (

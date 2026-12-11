@@ -74,7 +74,6 @@ class ViewOverrideHandler(AbletonOSCHandler):
             return (self._track_index(), _scene_index())
 
         def _selected_channel():
-            """(channel_kind, index, track) for song.view.selected_track."""
             track = getattr(self.song.view, "selected_track", None)
             if track is None:
                 return ("none", -1, None)
@@ -109,7 +108,6 @@ class ViewOverrideHandler(AbletonOSCHandler):
                     except ValueError:
                         return None
                     return [d_idx] + list(reversed(hops))
-                # Nested device -> Chain -> Rack Device
                 try:
                     d_idx = list(getattr(parent, "devices", ())).index(cur)
                 except ValueError:

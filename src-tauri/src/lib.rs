@@ -1440,9 +1440,7 @@ async fn poll_kind(
                         num_scenes,
                         scalar_props,
                         string_props,
-                        // TRACK_DATA_PROPERTIES is all track.*, no clip.*
-                        // properties -- see track_chunks' doc comment for
-                        // why that term must stay 0 here.
+                        // TRACK_DATA_PROPERTIES has no clip.* properties; see track_data_chunks.
                         0,
                     ));
                     *queue_built_for = Some(current);

@@ -68,7 +68,6 @@ def source_note_range(clip):
 
 
 def _groove_info(clip, groove_amount):
-    """(groove_name, groove_amount) when the clip has an assigned groove, else ('', 0.0)."""
     try:
         if not bool(getattr(clip, "has_groove", False)):
             return "", 0.0

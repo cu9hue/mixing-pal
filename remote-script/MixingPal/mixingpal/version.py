@@ -49,11 +49,8 @@ from ..abletonosc.handler import AbletonOSCHandler
 # beat of a warped clip, which get_sample's profile cuts on. The app asks
 # for an exact version match before a question, so a stale script means a
 # reinstall; a lost frames reply still costs only the profile.
-# Version 17 adds /live/mixingpal/get/detail_clip and /live/mixingpal/get/detail_device
-# (reading the open Clip View clip and selected Device View device including nested Racks,
-# returns, and master), signed negative track indices (-1 master, <=-2 returns) for device/
-# rack/sample queries, extended device/identity (class_name, is_active, sidechain_source),
-# clip groove/mute in session snapshots, split-stereo pan, and DrumCell refusal.
+# Version 17 adds detail_clip/detail_device, negative track indices (-1 master, <=-2 returns),
+# extended device/identity, clip groove/mute snapshots, split-stereo pan, and DrumCell refusal.
 WIRE_VERSION = 17
 
 

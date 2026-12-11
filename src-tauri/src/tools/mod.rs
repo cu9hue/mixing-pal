@@ -5233,7 +5233,6 @@ midi_flag_unavailable_for_tracks: 7 (their clips are listed, but whether the tra
 
     #[tokio::test]
     async fn get_selected_device_detects_device_shift_and_preserves_rack_on_param_failure() {
-        // Case 1: device shifted between detail_device ("Compressor") and device_identity ("Reverb").
         let shifted_ctx = scripted_ctx(
             drum_rack_mirror(),
             Arc::new(|addr: &str, args: &[rosc::OscType]| match addr {
@@ -5262,7 +5261,6 @@ midi_flag_unavailable_for_tracks: 7 (their clips are listed, but whether the tra
         let shifted = execute(&shifted_ctx, "get_selected_device", &json!({})).await;
         assert_eq!(shifted.missing_reason.as_deref(), Some("topology_changed"));
 
-        // Case 2: selected Rack where device_identity fails (NoReply) but rack_contents succeeds.
         let digest = "a".repeat(64);
         let rack_only_ctx = scripted_ctx(
             drum_rack_mirror(),

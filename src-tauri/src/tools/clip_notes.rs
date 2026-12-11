@@ -128,7 +128,6 @@ pub struct ClipNotes {
     /// Assigned clip groove name and global groove amount (0..1), when present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub groove: Option<(String, f64)>,
-    /// True when the clip itself is muted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip_muted: Option<bool>,
     /// Set when at least one window never answered even at the floor. The
@@ -304,11 +303,8 @@ pub async fn get_notes_at(
     clip: i32,
     timeout: Duration,
 ) -> Result<ClipNotes, QueryError> {
-    // Query num_notes first: on current connectors it returns the complete
-    // session snapshot (including length, markers, loop, groove, mute) or an
-    // explicit "empty_slot" / "not_midi_clip" status in one tick. Only fall
-    // back to addrs.length when the snapshot is absent (legacy connector),
-    // which avoids a 2-second stall on empty slots.
+    // Query num_notes first so current connectors return the snapshot or
+    // empty_slot/not_midi_clip in one tick, avoiding a timeout stall on addrs.length.
     let count_reply = q
         .query(
             addrs.num_notes,
