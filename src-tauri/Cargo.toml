@@ -1,6 +1,6 @@
 [package]
 name = "mixing-pal"
-version = "0.2.14"
+version = "0.2.15"
 description = "A copilot for producers working in Ableton Live"
 authors = ["Polina B <hello@mixingpal.com>"]
 license = "MIT"
