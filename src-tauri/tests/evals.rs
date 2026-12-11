@@ -524,7 +524,7 @@ async fn the_loop_fixture_lists_the_notes_as_they_play() {
     assert_eq!(notes.missing_reason, None);
     let v = &notes.value;
     assert_eq!((&v["view"], &v["count"], &v["source_notes"], &v["loop_passes"]), (&json!("played"), &json!(8), &json!(4), &json!(2)), "{v}");
-    assert_eq!(v["loop"], "a 1-bar loop of 4 notes played 2 times, bars 2-3");
+    assert_eq!(v["loop"], "a 1-bar loop of 4 notes played 2 times total (plays once, repeats once), bars 2-3");
     let listed: Vec<(&str, &str, &str)> = v["notes"]
         .as_array()
         .unwrap()
@@ -546,7 +546,7 @@ async fn a_long_loop_reads_as_source_until_a_range_is_given() {
     let whole = execute(&ctx, "get_arrangement_notes", &json!({"track": 1, "index": 0})).await;
     assert_eq!((&whole.value["view"], &whole.value["count"], &whole.value["loop_passes"]), (&json!("source"), &json!(4), &json!(80)), "{}", whole.value);
     assert!(whole.value["view_reason"].as_str().unwrap().contains("start_beats"), "{}", whole.value);
-    assert_eq!(whole.value["loop"], "a 1-bar loop of 4 notes played 80 times, bars 2-81");
+    assert_eq!(whole.value["loop"], "a 1-bar loop of 4 notes played 80 times total (plays once, repeats 79 times), bars 2-81");
     let bars = execute(&ctx, "get_arrangement_notes", &json!({"track": 1, "index": 0, "start_beats": 4, "end_beats": 12})).await;
     assert_eq!((&bars.value["view"], &bars.value["count"]), (&json!("played"), &json!(8)), "{}", bars.value);
 }
@@ -569,7 +569,7 @@ async fn the_sample_fixture_reads_the_vocal_and_the_simpler() {
     let vox = execute(&ctx, "get_sample", &json!({"track": 0, "index": 0})).await;
     assert_eq!(vox.missing_reason, None, "{}", vox.value);
     assert_eq!((&vox.value["transpose_semitones"], &vox.value["warp"]), (&json!(9.0), &json!("Complex")));
-    assert_eq!(vox.value["region"]["plays"], "plays 0.00-3.85 s of the file, bars 17-20, a 2-bar loop played 2 times");
+    assert_eq!(vox.value["region"]["plays"], "plays 0.00-3.85 s of the file, bars 17-20, a 2-bar loop played 2 times total (plays once, repeats once)");
     let text = vox.value.to_string();
     assert!(!text.contains("Users") && !text.contains("Vocals"), "{text}");
     let perc = execute(&ctx, "get_sample", &json!({"track": 1, "path": [0]})).await;

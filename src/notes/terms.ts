@@ -13,7 +13,10 @@ export interface Term {
 export const MAX_TERMS: number = maxTerms;
 export const TERM_LINE_MAX_CHARS: number = lineMaxChars;
 
-const BLOCK = /```terms[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?[ \t]*```/g;
+// Accepts standard multi-line blocks, single-line blocks, and glitched closing
+// fences (e.g. "``" or "``)") while stopping before another opening fence.
+const BLOCK =
+  /```terms(?:[ \t]*\r?\n((?:(?![ \t]*`{2,3})[^\r\n]*\r?\n)*?)[ \t]*`{2,3}[ \t.)\]]*(?=\r?\n|$)|[ \t]+([^\r\n]+?)[ \t]*`{2,3}[ \t.)\]]*(?=\r?\n|$))/g;
 const LIST_MARKER = /^(?:[-*]|\d+\.)\s+/;
 
 /** The term without a list marker or the markup the model wraps labels in. */
@@ -27,7 +30,7 @@ function cleanTerm(raw: string): string {
  */
 export function termsList(answer: string): { answer: string; terms: Term[] } {
   let last: string | null = null;
-  for (const m of answer.matchAll(BLOCK)) last = m[1] ?? "";
+  for (const m of answer.matchAll(BLOCK)) last = m[1] ?? m[2] ?? "";
   if (last === null) return { answer, terms: [] };
   const terms: Term[] = [];
   for (const raw of last.split(/\r?\n/)) {

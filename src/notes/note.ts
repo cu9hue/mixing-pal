@@ -55,7 +55,8 @@ export function normalise(text: string): string {
     .trim();
 }
 
-const BLOCK = /```note[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?[ \t]*```/g;
+const BLOCK =
+  /```note(?:[ \t]*\r?\n((?:(?![ \t]*`{2,3})[^\r\n]*\r?\n)*?)[ \t]*`{2,3}[ \t.)\]]*(?=\r?\n|$)|[ \t]+([^\r\n]+?)[ \t]*`{2,3}[ \t.)\]]*(?=\r?\n|$))/g;
 const ID = /^b\d+$/;
 
 /** The prompt's "at most two changes" per answer: adds and retires share one
@@ -71,7 +72,7 @@ const MAX_CHANGES_PER_ANSWER = 2;
 export function noteDelta(answer: string): { answer: string; delta: NoteDelta } {
   const delta: NoteDelta = { adds: [], retires: [] };
   let last: string | null = null;
-  for (const m of answer.matchAll(BLOCK)) last = m[1] ?? "";
+  for (const m of answer.matchAll(BLOCK)) last = m[1] ?? m[2] ?? "";
   if (last === null) return { answer, delta };
   for (const raw of last.split(/\r?\n/)) {
     if (delta.adds.length + delta.retires.length >= MAX_CHANGES_PER_ANSWER) break;

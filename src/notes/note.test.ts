@@ -78,6 +78,12 @@ describe("noteDelta", () => {
     expect(out.delta).toEqual({ adds: [{ kind: "move", text: "do ```this``` now" }], retires: [] });
   });
 
+  it("parses and strips a single-line note block with a glitched closing fence", () => {
+    const out = noteDelta("Done.\n\n```note + decided keep the lead at C2 ``)");
+    expect(out.answer).toBe("Done.");
+    expect(out.delta).toEqual({ adds: [{ kind: "decided", text: "keep the lead at C2" }], retires: [] });
+  });
+
   it("keeps only the first two accepted changes, adds and retires sharing one budget", () => {
     const three = noteDelta("x\n```note\n+ move a\n+ move b\n+ move c\n```");
     expect(three.delta.adds).toEqual([

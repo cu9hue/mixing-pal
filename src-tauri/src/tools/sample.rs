@@ -935,7 +935,7 @@ mod tests {
         assert_eq!(p["file"], crate::tools::fence::fence("Vox.wav"));
         assert_eq!((&p["warp"], &p["transpose_semitones"], &p["gain"]), (&json!("Complex"), &json!(9.0), &json!("0.00 dB")));
         assert_eq!(p["region"]["intervals_seconds"], json!([[0.0, 2.0]]));
-        assert_eq!(p["region"]["plays"], "plays 0.00-2.00 s of the file, bars 39-42, a 1-bar loop played 4 times; the last pass is cut short");
+        assert_eq!(p["region"]["plays"], "plays 0.00-2.00 s of the file, bars 39-42, a 1-bar loop played 4 times total (plays once, repeats 3 times); the last pass is cut short");
         assert_eq!(p["start_position"], "39.1.1");
     }
 
@@ -998,7 +998,7 @@ mod tests {
         read.warping = Some(false);
         let (p, _) = sample_payload(&read, 1, Some((4, 4)));
         assert_eq!(p["warp"], false);
-        assert_eq!(p["region"]["plays"], "plays 0.00-0.50 s of the file, bars 1-2, a 1-beat loop played 8 times, at the current tempo, 120 BPM");
+        assert_eq!(p["region"]["plays"], "plays 0.00-0.50 s of the file, bars 1-2, a 1-beat loop played 8 times total (plays once, repeats 7 times), at the current tempo, 120 BPM");
     }
 
     #[test]
