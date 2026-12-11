@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { webkit } from 'playwright';
 import { spawn } from 'node:child_process';
-import { mkdirSync, openSync, closeSync } from 'node:fs';
+import { mkdirSync, openSync, closeSync, readFileSync } from 'node:fs';
+const { version: wireVersion } = JSON.parse(readFileSync('shared/wire-version.json', 'utf8'));
 const artifacts = `.superpowers/proxy/ui-${Date.now()}`;
 mkdirSync(artifacts, {recursive:true});
 console.log('Browser artifacts:', artifacts);
@@ -41,7 +42,7 @@ const disconnected=location.search.includes('disconnected');
 const initialSet=location.search.includes('fresh')?'fresh-set':'default';
 window.currentSet=initialSet;
 window.switchSet=(id)=>{window.currentSet=id;return emit('live://deltas',[{addr:'/live/mixingpal/get/set_identity',args:[id,'Set '+id,'/fixture/'+id+'.als']}]);};
-const snapshot=[{addr:'/live/mixingpal/get/version',args:[16]},{addr:'/live/mixingpal/get/set_identity',args:[initialSet,'Set '+initialSet,'/fixture/'+initialSet+'.als']},{addr:'/live/song/get/tempo',args:[128]},{addr:'/live/track/get/name',args:[0,'Drums']}];
+const snapshot=[{addr:'/live/mixingpal/get/version',args:[${wireVersion}]},{addr:'/live/mixingpal/get/set_identity',args:[initialSet,'Set '+initialSet,'/fixture/'+initialSet+'.als']},{addr:'/live/song/get/tempo',args:[128]},{addr:'/live/track/get/name',args:[0,'Drums']}];
 mockWindows('main'); mockIPC(async (cmd,args)=>{
 window.requests.push({cmd,args});
 if(cmd==='snapshot')return disconnected?[]:snapshot;
