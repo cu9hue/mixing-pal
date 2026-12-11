@@ -24,6 +24,9 @@ pub struct TrackChain {
     /// reads that need to know what changes the notes before the instrument.
     #[serde(skip)]
     pub kinds: Vec<(i32, bool)>,
+    /// Whether each device in chain order is a Rack (`can_have_chains`).
+    #[serde(skip)]
+    pub racks: Vec<bool>,
     pub device_offset: usize,
     pub total_devices: usize,
     pub next_device_offset: Option<usize>,
@@ -69,15 +72,20 @@ fn as_flag(value: &OscType) -> Option<bool> {
     }
 }
 
-/// One (name, rack, active, kind, class) record, the shape every chain
-/// listing in the connector shares.
-/// The label, the kind, and whether the device is on.
-pub(crate) fn decode_device(record: &[OscType]) -> Option<(String, i32, bool)> {
+fn decode_device_full(record: &[OscType]) -> Option<(String, i32, bool, bool)> {
     let [OscType::String(name), rack, active, OscType::Int(kind), OscType::String(class)] = record else {
         return None;
     };
+    let is_rack = as_flag(rack)?;
     let active = as_flag(active)?;
-    Some((device_label(name, as_flag(rack)?, active, *kind, class), *kind, active))
+    Some((device_label(name, is_rack, active, *kind, class), *kind, active, is_rack))
+}
+
+/// One (name, rack, active, kind, class) record, the shape every chain
+/// listing in the connector shares.
+pub(crate) fn decode_device(record: &[OscType]) -> Option<(String, i32, bool)> {
+    let (label, kind, active, _) = decode_device_full(record)?;
+    Some((label, kind, active))
 }
 
 fn decode_page(
@@ -85,7 +93,7 @@ fn decode_page(
     track: i32,
     offset: usize,
     span: usize,
-) -> Option<(usize, Vec<(String, i32, bool)>)> {
+) -> Option<(usize, Vec<(String, i32, bool, bool)>)> {
     if reply.first()? != &OscType::Int(track) || reply.get(1)? != &OscType::Int(offset as i32) {
         return None;
     }
@@ -100,7 +108,7 @@ fn decode_page(
     {
         return None;
     }
-    let devices = fields.chunks_exact(DEVICE_FIELDS).map(decode_device).collect::<Option<Vec<_>>>()?;
+    let devices = fields.chunks_exact(DEVICE_FIELDS).map(decode_device_full).collect::<Option<Vec<_>>>()?;
     Some((total, devices))
 }
 
@@ -175,11 +183,19 @@ async fn read_track_pages(
     let total_devices = total_devices?;
     let next = offset + devices.len();
     let truncated = next < total_devices;
-    let (devices, kinds) = devices.into_iter().map(|(label, kind, active)| (label, (kind, active))).unzip();
+    let mut labels = Vec::with_capacity(devices.len());
+    let mut kinds = Vec::with_capacity(devices.len());
+    let mut racks = Vec::with_capacity(devices.len());
+    for (label, kind, active, is_rack) in devices {
+        labels.push(label);
+        kinds.push((kind, active));
+        racks.push(is_rack);
+    }
     Some(TrackChain {
         track,
-        devices,
+        devices: labels,
         kinds,
+        racks,
         device_offset: offset,
         total_devices,
         next_device_offset: truncated.then_some(next),
@@ -469,7 +485,7 @@ mod tests {
         ];
         assert_eq!(
             decode_page(&good, 2, 3, 1).unwrap().1,
-            vec![("«Rack ignore » (Audio Effect Rack) [rack]".to_string(), 2, true)]
+            vec![("«Rack ignore » (Audio Effect Rack) [rack]".to_string(), 2, true, true)]
         );
         assert!(decode_page(&good, 1, 3, 1).is_none());
         assert!(decode_page(&good, 2, 2, 1).is_none());

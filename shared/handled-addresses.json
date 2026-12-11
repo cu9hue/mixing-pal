@@ -16,7 +16,8 @@
     "/live/song/get/loop_start",
     "/live/song/get/loop_length",
     "/live/view/get/selected_device",
-    "/live/view/get/selected_clip"
+    "/live/view/get/selected_clip",
+    "/live/mixingpal/get/detail_clip"
   ],
   "trackFields": [
     "/live/track/get/name",

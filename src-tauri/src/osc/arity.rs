@@ -58,6 +58,7 @@ pub fn key_arity(addr: &str) -> KeyArity {
         // The set's stored id, name, and path -- three strings, no key.
         // See mixingpal/set_identity.py and the 2026-09-07 spec.
         | "/live/mixingpal/get/set_identity"
+        | "/live/mixingpal/get/detail_clip"
         // The master track's level, pan, and chain -- one reply, no index.
         | "/live/mixingpal/get/master_mixer" => KeyArity::None,
 
@@ -182,6 +183,7 @@ mod tests {
             ("/live/view/get/selected_track", KeyArity::None),
             ("/live/view/get/selected_scene", KeyArity::None),
             ("/live/view/get/selected_clip", KeyArity::None),
+            ("/live/mixingpal/get/detail_clip", KeyArity::None),
             ("/live/view/get/selected_device", KeyArity::None),
             ("/live/master/get/volume", KeyArity::None),
             ("/live/master/get/panning", KeyArity::None),

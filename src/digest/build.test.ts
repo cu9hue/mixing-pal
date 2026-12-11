@@ -84,6 +84,7 @@ describe("buildContext", () => {
     // the tools reads as a closed menu -- which is how the device tools
     // stayed invisible even after they shipped. Every tool goes on it.
     const out = buildContext(setWith({ 0: { name: "Kick" } }), "");
+    expect(out).toContain("get_selected_clip");
     expect(out).toContain("get_track_detail");
     expect(out).toContain("get_clips");
     expect(out).toContain("get_clip_notes");
@@ -245,5 +246,33 @@ describe("the focus line", () => {
 
   it("leaves out a loop brace that is off, and the line when nothing is known", () => {
     expect(buildContext({ ...focused, selectedDevice: null, selectedSlot: null, loop: false }, "")).not.toContain("FOCUS");
+  });
+
+  it("reports the open Arrangement clip and suppresses the misleading Session slot", () => {
+    const out = buildContext(
+      {
+        ...focused,
+        tracks: { 0: { ...emptyTrack(), name: "Drum kit" } },
+        selectedDevice: null,
+        selectedSlot: { track: 0, scene: 0 },
+        detailClip: { kind: "arrangement", track: 0, index: 0, isMidi: true, name: "" },
+      },
+      "",
+    );
+    expect(out).toContain("open Arrangement MIDI clip 0 on «Drum kit»");
+    expect(out).not.toContain("selected Session slot");
+  });
+
+  it("reports an open named Session audio clip", () => {
+    const out = buildContext(
+      {
+        ...focused,
+        selectedDevice: null,
+        loop: false,
+        detailClip: { kind: "session", track: 2, index: 3, isMidi: false, name: "Break.wav" },
+      },
+      "",
+    );
+    expect(out).toContain("FOCUS  open Session audio slot 3 «Break.wav» on «Pad»");
   });
 });

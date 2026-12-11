@@ -132,6 +132,7 @@ pub const EMITTED_ADDRESSES: &[&str] = &[
     // PollKind::Selection, observed raw.
     "/live/view/get/selected_clip",
     "/live/view/get/selected_device",
+    "/live/mixingpal/get/detail_clip",
     // PollKind::Meters, observed raw.
     "/live/master/get/output_meter_level",
     // PollKind::ScriptVersion, observed raw -- the wire-version handshake.
@@ -169,6 +170,7 @@ const POLL_LOOP_SENT_ADDRESSES: &[&str] = &[
     "/live/track/get/mixer_data",
     "/live/view/get/selected_clip",
     "/live/view/get/selected_device",
+    "/live/mixingpal/get/detail_clip",
     "/live/master/get/output_meter_level",
     "/live/clip/get/notes",
     "/live/clip/get/length",
@@ -240,6 +242,8 @@ const SUBSCRIPTION_RESEND_INTERVAL: Duration = Duration::from_secs(10);
 /// `/live/mixingpal/get/set_identity`. Polled only once the handshake has
 /// said so; see `poll_kind`.
 const SET_IDENTITY_WIRE_VERSION: i64 = 12;
+
+const DETAIL_CLIP_WIRE_VERSION: i64 = 17;
 
 /// Same window `RequestTable::expire` uses to free a single-flight slot.
 /// Reused here so `inflight_track_data`/`inflight_mixer_data` (below) can
@@ -1465,6 +1469,17 @@ async fn poll_kind(
                 "/live/view/get/selected_device",
             ] {
                 register_and_send(table, poll_socket, now, addr, vec![]).await;
+            }
+            let version = counts.lock().ok().and_then(|c| c.script_version);
+            if version.is_some_and(|v| v >= DETAIL_CLIP_WIRE_VERSION) {
+                register_and_send(
+                    table,
+                    poll_socket,
+                    now,
+                    "/live/mixingpal/get/detail_clip",
+                    vec![],
+                )
+                .await;
             }
         }
         PollKind::Meters => {
