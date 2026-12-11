@@ -100,5 +100,54 @@ class DetailClipTests(unittest.TestCase):
         self.assertEqual(len(name), 200)
 
 
+class DetailDeviceTests(unittest.TestCase):
+    def test_top_level_nested_return_and_master_devices(self):
+        eq = N(name="EQ Eight", class_display_name="EQ Eight", can_have_chains=False, is_active=True)
+        inner = N(name="Simpler", class_display_name="Simpler", can_have_chains=False, is_active=False)
+        pad_chain = N(name="Kick", devices=[inner])
+        drum_rack = N(name="Kit", class_display_name="Drum Rack", can_have_chains=True,
+                      can_have_drum_pads=True, is_active=True,
+                      drum_pads=[N(note=35, chains=[]), N(note=36, chains=[pad_chain])])
+        ret_dev = N(name="Reverb", class_display_name="Reverb", can_have_chains=False, is_active=True)
+        master_dev = N(name="Limiter", class_display_name="Limiter", can_have_chains=False, is_active=True)
+
+        track = N(devices=[eq, drum_rack], view=N(selected_device=eq))
+        ret = N(devices=[ret_dev], view=N(selected_device=ret_dev))
+        master = N(devices=[master_dev], view=N(selected_device=master_dev))
+        song = N(tracks=[track], return_tracks=[ret], master_track=master,
+                 view=N(selected_track=track))
+        cb = handlers(song)["/live/mixingpal/get/detail_device"]
+
+        self.assertEqual(cb(()), ("track", 0, "0", "EQ Eight", "EQ Eight", 0, 1))
+
+        track.view.selected_device = inner
+        self.assertEqual(cb(()), ("track", 0, "1.0.0", "Simpler", "Simpler", 0, 0))
+
+        song.view.selected_track = ret
+        self.assertEqual(cb(()), ("return", 0, "0", "Reverb", "Reverb", 0, 1))
+
+        song.view.selected_track = master
+        self.assertEqual(cb(()), ("master", 0, "0", "Limiter", "Limiter", 0, 1))
+
+        master.view.selected_device = None
+        self.assertEqual(cb(()), ("none", -1, "", "", "", 0, 0))
+
+    def test_top_level_device_after_drum_rack_does_not_scan_drum_pads(self):
+        class ExplodingDrumRack:
+            name = "Kit"
+            class_display_name = "Drum Rack"
+            can_have_chains = True
+            can_have_drum_pads = True
+            is_active = True
+            @property
+            def drum_pads(self):
+                raise AssertionError("top-level selection must not scan drum pads")
+        eq = N(name="EQ Eight", class_display_name="EQ Eight", can_have_chains=False, is_active=True)
+        track = N(devices=[ExplodingDrumRack(), eq], view=N(selected_device=eq))
+        song = N(tracks=[track], return_tracks=[], master_track=None, view=N(selected_track=track))
+        cb = handlers(song)["/live/mixingpal/get/detail_device"]
+        self.assertEqual(cb(()), ("track", 0, "1", "EQ Eight", "EQ Eight", 0, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

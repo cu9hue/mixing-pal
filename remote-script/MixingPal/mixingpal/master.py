@@ -42,14 +42,25 @@ class ReturnHandler(AbletonOSCHandler):
     def init_api(self):
         def mixer_get(prop):
             def handler(params: Tuple[Any]):
-                index = int(params[0])
-                track = self.song.return_tracks[index]
-                return (index, getattr(track.mixer_device, prop).value)
+                try:
+                    index = int(params[0])
+                    returns = self.song.return_tracks
+                    if index < 0 or index >= len(returns):
+                        return None
+                    return (index, getattr(returns[index].mixer_device, prop).value)
+                except (IndexError, TypeError, ValueError, AttributeError, RuntimeError):
+                    return None
             return handler
 
         def name_get(params: Tuple[Any]):
-            index = int(params[0])
-            return (index, self.song.return_tracks[index].name)
+            try:
+                index = int(params[0])
+                returns = self.song.return_tracks
+                if index < 0 or index >= len(returns):
+                    return None
+                return (index, returns[index].name)
+            except (IndexError, TypeError, ValueError, AttributeError, RuntimeError):
+                return None
 
         def count_get(params: Tuple[Any] = ()):
             return (len(self.song.return_tracks),)

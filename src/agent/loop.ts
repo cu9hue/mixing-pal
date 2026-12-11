@@ -61,7 +61,7 @@ export interface ToolRunner {
  * get_arrangement_notes, a second two-step drill-down. Six round trips is
  * still believed enough to cover one such chain plus a follow-up.
  */
-export const MAX_ROUND_TRIPS = 6;
+export const MAX_ROUND_TRIPS = 8;
 
 export async function runTurn(
   provider: ModelProvider,

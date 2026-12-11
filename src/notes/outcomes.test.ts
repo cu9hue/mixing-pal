@@ -90,4 +90,25 @@ describe("the tracks a turn read", () => {
     expect(withTrackRead([], { track: 9 }, state)).toEqual([]);
     expect(withTrackRead([], null, state)).toEqual([]);
   });
+
+  it("attributes get_selected_clip and get_selected_device to their focused track", () => {
+    const focused = {
+      ...state,
+      detailClip: { kind: "arrangement" as const, track: 0, index: 0, isMidi: true, name: "Loop" },
+      detailDevice: {
+        channel: "track" as const,
+        track: 2,
+        path: "0",
+        name: "EQ Eight",
+        className: "EQ Eight",
+        isRack: false,
+        isActive: true,
+      },
+    };
+    let t = withTrackRead([], {}, focused, "get_selected_clip");
+    t = withTrackRead(t, {}, focused, "get_selected_device");
+    expect(t).toEqual(["Kick", "Pad"]);
+    expect(withTrackRead([], { channel: "master", track: 0, path: [0] }, focused)).toEqual([]);
+    expect(withTrackRead([], { channel: "return", track: 2, path: [0] }, focused)).toEqual([]);
+  });
 });

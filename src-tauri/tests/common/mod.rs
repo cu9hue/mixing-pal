@@ -18,7 +18,7 @@ use std::time::Duration;
 /// loop -- the shipped one is TypeScript and is covered by `loop.test.ts`
 /// against a scripted stub -- so this constant is a copy, and a change to
 /// the real one will not reach it.
-pub const MAX_ROUND_TRIPS: usize = 6;
+pub const MAX_ROUND_TRIPS: usize = 8;
 
 /// `shared/<name>`, parsed.
 pub fn load(name: &str) -> Value {
@@ -294,6 +294,30 @@ pub async fn fake_live_recording(f: Value, requests: Arc<Mutex<Vec<String>>>) ->
                             OscType::Int(-1),
                             OscType::Int(0),
                             OscType::String("".into()),
+                        ],
+                    };
+                    let _ = live.send_to(app_port, &req.addr, reply).await;
+                    continue;
+                }
+                "/live/mixingpal/get/detail_device" => {
+                    let reply = match f["song"]["detailDevice"].as_object() {
+                        Some(dev) => vec![
+                            OscType::String(dev.get("channel").and_then(|v| v.as_str()).unwrap_or("none").into()),
+                            OscType::Int(dev.get("track").and_then(|v| v.as_i64()).unwrap_or(-1) as i32),
+                            OscType::String(dev.get("path").and_then(|v| v.as_str()).unwrap_or("").into()),
+                            OscType::String(dev.get("name").and_then(|v| v.as_str()).unwrap_or("").into()),
+                            OscType::String(dev.get("className").and_then(|v| v.as_str()).unwrap_or("").into()),
+                            OscType::Int(i32::from(dev.get("isRack").and_then(|v| v.as_bool()).unwrap_or(false))),
+                            OscType::Int(i32::from(dev.get("isActive").and_then(|v| v.as_bool()).unwrap_or(true))),
+                        ],
+                        None => vec![
+                            OscType::String("none".into()),
+                            OscType::Int(-1),
+                            OscType::String("".into()),
+                            OscType::String("".into()),
+                            OscType::String("".into()),
+                            OscType::Int(0),
+                            OscType::Int(0),
                         ],
                     };
                     let _ = live.send_to(app_port, &req.addr, reply).await;
@@ -1561,13 +1585,16 @@ pub async fn ask_after(
     let mut round_trip_ms: Vec<u64> = Vec::new();
 
     let mut transport_retries = 0;
-    for _ in 0..MAX_ROUND_TRIPS {
+    for round in 0..MAX_ROUND_TRIPS {
         let (completion, elapsed) = loop {
             let started = std::time::Instant::now();
             let completion = match prompt.body(s, &messages) {
                 Ok(mut body) => {
                     if let Some(t) = temperature {
                         body["temperature"] = json!(t);
+                    }
+                    if round + 1 >= MAX_ROUND_TRIPS {
+                        body["tool_choice"] = json!("none");
                     }
                     route_like_the_proxy(&mut body);
                     complete_with_body(&http, s, body).await

@@ -111,3 +111,34 @@ class ChainRecordTests(unittest.TestCase):
         callbacks = handler_for([N(name="dev", can_have_chains=False, parameters=params)])
         reply = callbacks["/live/device/get/parameters/automation_state_range"]((0, "0", 1, 3))
         self.assertEqual(reply, (0, "0", 1, 1, 2, 0))
+
+    def test_param_range_survives_raising_parameter_and_resolves_master_return(self):
+        class BrokenParam:
+            name = "Broken"
+            @property
+            def value(self):
+                raise RuntimeError("broken VST")
+        good = N(name="Gain", value=0.75)
+        root = Path(__file__).resolve().parents[1] / "MixingPal" / "mixingpal"
+        base = ModuleType("device_test2.abletonosc.handler")
+        base.AbletonOSCHandler = object
+        with patch.dict(sys.modules, {base.__name__: base}):
+            for name in ("rack_paths", "device_range"):
+                qualified = "device_test2.mixingpal." + name
+                spec = importlib.util.spec_from_file_location(qualified, root / (name + ".py"))
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[qualified] = module
+                spec.loader.exec_module(module)
+        handler = object.__new__(module.DeviceRangeHandler)
+        master_dev = N(name="Limiter", can_have_chains=False, parameters=[BrokenParam(), good])
+        ret_dev = N(name="Reverb", can_have_chains=False, parameters=[good])
+        handler.song = N(
+            tracks=[],
+            master_track=N(devices=[master_dev]),
+            return_tracks=[N(devices=[ret_dev])],
+        )
+        callbacks = {}
+        handler.osc_server = N(add_handler=callbacks.__setitem__)
+        handler.init_api()
+        self.assertEqual(callbacks["/live/device/get/parameters/value_range"]((-1, "0", 0, 2)), (-1, "0", 0, 0.0, 0.75))
+        self.assertEqual(callbacks["/live/device/get/parameters/name_range"]((-2, "0", 0, 1)), (-2, "0", 0, "Gain"))

@@ -61,9 +61,118 @@ class ViewOverrideHandler(AbletonOSCHandler):
                 return (track_index, -1)
             return (track_index, device_index)
 
+        def _scene_index():
+            try:
+                return list(self.song.scenes).index(self.song.view.selected_scene)
+            except (ValueError, AttributeError, RuntimeError):
+                return -1
+
+        def get_selected_scene(params: Optional[Tuple] = ()):
+            return (_scene_index(),)
+
         def get_selected_clip(params: Optional[Tuple] = ()):
-            scene_index = list(self.song.scenes).index(self.song.view.selected_scene)
-            return (self._track_index(), scene_index)
+            return (self._track_index(), _scene_index())
+
+        def _selected_channel():
+            """(channel_kind, index, track) for song.view.selected_track."""
+            track = getattr(self.song.view, "selected_track", None)
+            if track is None:
+                return ("none", -1, None)
+            try:
+                return ("track", list(self.song.tracks).index(track), track)
+            except ValueError:
+                pass
+            try:
+                return ("return", list(getattr(self.song, "return_tracks", ())).index(track), track)
+            except ValueError:
+                pass
+            if track == getattr(self.song, "master_track", None):
+                return ("master", 0, track)
+            return ("none", -1, None)
+
+        def _rack_chains(device):
+            if getattr(device, "can_have_drum_pads", False):
+                return [c for pad in getattr(device, "drum_pads", ()) for c in getattr(pad, "chains", ())]
+            return list(getattr(device, "chains", ()))
+
+        def _path_via_parents(track, target):
+            """Walk canonical_parent upward in O(depth) to avoid scanning 128 drum pads."""
+            hops = []
+            cur = target
+            for _ in range(5):
+                parent = getattr(cur, "canonical_parent", None)
+                if parent is None:
+                    return None
+                if parent == track:
+                    try:
+                        d_idx = list(getattr(track, "devices", ())).index(cur)
+                    except ValueError:
+                        return None
+                    return [d_idx] + list(reversed(hops))
+                # Nested device -> Chain -> Rack Device
+                try:
+                    d_idx = list(getattr(parent, "devices", ())).index(cur)
+                except ValueError:
+                    return None
+                rack = getattr(parent, "canonical_parent", None)
+                if rack is None:
+                    return None
+                try:
+                    c_idx = _rack_chains(rack).index(parent)
+                except ValueError:
+                    return None
+                hops.append(d_idx)
+                hops.append(c_idx)
+                cur = rack
+            return None
+
+        def _find_device_path(devices, target, depth=0):
+            if depth > 4:
+                return None
+            # Check all sibling devices at this level BEFORE descending into Racks,
+            # so selecting an EQ after a Drum Rack never scans 128 drum pads.
+            for d_idx, dev in enumerate(devices):
+                if dev == target:
+                    return [d_idx]
+            if depth == 4:
+                return None
+            for d_idx, dev in enumerate(devices):
+                if getattr(dev, "can_have_chains", False):
+                    for c_idx, chain in enumerate(_rack_chains(dev)):
+                        tail = _find_device_path(getattr(chain, "devices", ()), target, depth + 1)
+                        if tail is not None:
+                            return [d_idx, c_idx, *tail]
+            return None
+
+        def get_detail_device(params: Optional[Tuple] = ()):
+            """Never raises: an exception breaks out of osc_server's drain loop."""
+            try:
+                channel, track_index, track = _selected_channel()
+                if track is None:
+                    return ("none", -1, "", "", "", 0, 0)
+                device = getattr(getattr(track, "view", None), "selected_device", None)
+                if device is None:
+                    return ("none", -1, "", "", "", 0, 0)
+                top_devices = list(getattr(track, "devices", ()))
+                path = None
+                for d_idx, dev in enumerate(top_devices):
+                    if dev == device:
+                        path = [d_idx]
+                        break
+                if path is None:
+                    path = _path_via_parents(track, device)
+                if path is None:
+                    path = _find_device_path(top_devices, device)
+                if path is None:
+                    return ("none", -1, "", "", "", 0, 0)
+                raw_path = ".".join(str(p) for p in path)
+                name = str(getattr(device, "name", "") or "")[:DETAIL_CLIP_NAME_CAP]
+                cls = str(getattr(device, "class_display_name", "") or "")[:DETAIL_CLIP_NAME_CAP]
+                is_rack = int(bool(getattr(device, "can_have_chains", False)))
+                is_active = int(bool(getattr(device, "is_active", True)))
+                return (channel, track_index, raw_path, name, cls, is_rack, is_active)
+            except (AttributeError, IndexError, ValueError, RuntimeError, TypeError):
+                return ("none", -1, "", "", "", 0, 0)
 
         def _locate_detail_clip(clip):
             tracks = list(self.song.tracks)
@@ -126,11 +235,15 @@ class ViewOverrideHandler(AbletonOSCHandler):
         self.osc_server.add_handler(
             "/live/view/get/selected_track", get_selected_track)
         self.osc_server.add_handler(
+            "/live/view/get/selected_scene", get_selected_scene)
+        self.osc_server.add_handler(
             "/live/view/get/selected_device", get_selected_device)
         self.osc_server.add_handler(
             "/live/view/get/selected_clip", get_selected_clip)
         self.osc_server.add_handler(
             "/live/mixingpal/get/detail_clip", get_detail_clip)
+        self.osc_server.add_handler(
+            "/live/mixingpal/get/detail_device", get_detail_device)
 
         # Upstream binds this listener's getter eagerly via partial (see
         # abletonosc/view.py), so the None-safe get_selected_track above
@@ -141,3 +254,7 @@ class ViewOverrideHandler(AbletonOSCHandler):
             "/live/view/start_listen/selected_track",
             partial(self._start_listen, self.song.view, "selected_track",
                     getter=get_selected_track))
+        self.osc_server.add_handler(
+            "/live/view/start_listen/selected_scene",
+            partial(self._start_listen, self.song.view, "selected_scene",
+                    getter=get_selected_scene))

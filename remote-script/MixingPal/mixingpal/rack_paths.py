@@ -68,68 +68,87 @@ def parse_path(raw):
     return out
 
 
-def _sample_name(chain):
-    """The loaded sample's file name, when a device exposes one.
+def resolve_track(song, track_index):
+    """Track for signed wire index: >=0 regular track, -1 master, <=-2 return."""
+    if track_index >= 0:
+        tracks = song.tracks
+        return tracks[track_index] if track_index < len(tracks) else None
+    if track_index == -1:
+        return getattr(song, "master_track", None)
+    returns = getattr(song, "return_tracks", ())
+    r_idx = -track_index - 2
+    return returns[r_idx] if 0 <= r_idx < len(returns) else None
 
-    A Drum Rack pad often contains a generic device named "Simpler". That
-    name says nothing about whether the pad is a hat, clap, or kick; the
-    sample path is the useful label. Other devices either have no `sample`
-    property or expose an empty path, which is normal and deliberately
-    returns None rather than manufacturing a label.
-    """
-    for device in chain.devices:
+
+_UNRESOLVED_SAMPLE = object()
+
+
+def _sample_name(chain, depth=0, max_depth=3):
+    """The loaded sample's file name, recursing into non-drum nested Racks."""
+    if depth > max_depth:
+        return None
+    for device in getattr(chain, "devices", ()):
         try:
             sample = getattr(device, "sample", None)
             path = getattr(sample, "file_path", "") if sample is not None else ""
         except (AttributeError, RuntimeError):
-            continue
+            path = ""
         if path:
             return str(path).replace("\\", "/").rsplit("/", 1)[-1][:NAME_CAP]
+        if getattr(device, "can_have_chains", False) and not getattr(device, "can_have_drum_pads", False):
+            for nested in getattr(device, "chains", ()):
+                found = _sample_name(nested, depth + 1, max_depth=max_depth)
+                if found:
+                    return found
     return None
 
 
-def chains_of(device):
+def chains_of(device, resolve_samples=True):
     """Every chain in a rack, as (chain, note, name, mute, solo, sample_name).
 
-    Listing and resolution BOTH go through this, and that is the point. A
-    chain index has to mean the same chain when the model reads a listing and
-    when it sends that index back inside a path.
-
-    A Drum Rack is where this goes wrong. Its pad note lives on DrumPad, not
-    on Chain, so the obvious implementation lists from `drum_pads` and
-    resolves through `chains`, pairing the two by position. That pairing is an
-    assumption about an ordering the LOM does not promise, and when it is
-    wrong it is wrong silently: every pad labelled with its neighbour's note,
-    inside an answer that looks complete. Enumerating pads on both sides
-    removes the assumption instead of testing it.
-
-    A device that is not a rack yields [] rather than raising, so "not a rack"
-    reaches the client as an answer rather than as silence.
+    Pass resolve_samples=False when paging so sample paths are only read for
+    chains inside the emitted window (chain_record resolves them lazily).
     """
     if getattr(device, "can_have_drum_pads", False):
         entries = []
         for pad in device.drum_pads:
             layers = list(pad.chains)
             for chain in layers:
-                # A Multi pad's mute/solo aggregate does not describe each layer.
-                label = pad if len(layers) == 1 else chain
-                entries.append((chain, pad.note, label.name, label.mute,
-                                label.solo, _sample_name(chain)))
+                if len(layers) == 1:
+                    name, mute, solo = pad.name, pad.mute, pad.solo
+                else:
+                    pad_name = str(getattr(pad, "name", "") or "")
+                    chain_name = str(getattr(chain, "name", "") or "")
+                    name = f"{pad_name}: {chain_name}" if pad_name and chain_name and pad_name != chain_name else (chain_name or pad_name)
+                    mute, solo = chain.mute, chain.solo
+                sample = _sample_name(chain) if resolve_samples else _UNRESOLVED_SAMPLE
+                entries.append((chain, pad.note, name, mute, solo, sample))
         return entries
-    return [(chain, -1, chain.name, chain.mute, chain.solo, None)
-            for chain in getattr(device, "chains", [])]
+    return [
+        (chain, -1, chain.name, chain.mute, chain.solo,
+         _sample_name(chain) if resolve_samples else _UNRESOLVED_SAMPLE)
+        for chain in getattr(device, "chains", [])
+    ]
+
+
+def _chain_at(device, chain_index):
+    """Return the chain at `chain_index` without reading sample paths for all pads."""
+    if getattr(device, "can_have_drum_pads", False):
+        idx = 0
+        for pad in device.drum_pads:
+            layers = list(pad.chains)
+            if chain_index < idx + len(layers):
+                return layers[chain_index - idx]
+            idx += len(layers)
+        raise IndexError(chain_index)
+    return list(getattr(device, "chains", []))[chain_index]
 
 
 def resolve(track, path):
-    """track.devices[path[0]], then chain/device pairs to the end.
-
-    Raises IndexError past the end of any list, which AbletonOSC turns into no
-    reply at all -- byte-identical to a lost datagram, exactly as the
-    top-level device addresses already behave.
-    """
+    """track.devices[path[0]], then chain/device pairs to the end."""
     device = track.devices[path[0]]
     for i in range(1, len(path), 2):
-        chain = chains_of(device)[path[i]][0]
+        chain = _chain_at(device, path[i])
         device = chain.devices[path[i + 1]]
     return device
 
@@ -173,6 +192,8 @@ def chain_record(entry, max_names=MAX_DEVICES_PER_CHAIN, device_offset=0):
     `total_devices` still reports the truth.
     """
     chain, note, name, mute, solo, sample_name = entry
+    if sample_name is _UNRESOLVED_SAMPLE:
+        sample_name = _sample_name(chain)
     devices = list(chain.devices)
     offset = max(0, device_offset)
     reported = devices[offset:offset + max(0, max_names)]

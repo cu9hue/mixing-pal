@@ -62,7 +62,7 @@ pub mod eval_api {
 use bulk::{decode_mixer_data, decode_track_data, MIXER_ADDRS, TRACK_DATA_ADDRS};
 use deltas::{Coalescer, Delta};
 use model::{ChatMessage, Completion};
-use osc::budget::{mixer_chunks, track_chunks};
+use osc::budget::{mixer_chunks, track_data_chunks};
 use osc::pollers::{PollKind, PollSchedule};
 use osc::requests::{Registration, RequestTable};
 use osc::query::LiveQuery;
@@ -133,6 +133,7 @@ pub const EMITTED_ADDRESSES: &[&str] = &[
     "/live/view/get/selected_clip",
     "/live/view/get/selected_device",
     "/live/mixingpal/get/detail_clip",
+    "/live/mixingpal/get/detail_device",
     // PollKind::Meters, observed raw.
     "/live/master/get/output_meter_level",
     // PollKind::ScriptVersion, observed raw -- the wire-version handshake.
@@ -171,6 +172,7 @@ const POLL_LOOP_SENT_ADDRESSES: &[&str] = &[
     "/live/view/get/selected_clip",
     "/live/view/get/selected_device",
     "/live/mixingpal/get/detail_clip",
+    "/live/mixingpal/get/detail_device",
     "/live/master/get/output_meter_level",
     "/live/clip/get/notes",
     "/live/clip/get/length",
@@ -1428,10 +1430,16 @@ async fn poll_kind(
                     // so restart the sweep instead of draining the stale
                     // one out first.
                     track_data_queue.clear();
-                    track_data_queue.extend(track_chunks(
+                    let string_props = TRACK_DATA_PROPERTIES
+                        .iter()
+                        .filter(|p| p.ends_with(".name"))
+                        .count();
+                    let scalar_props = TRACK_DATA_PROPERTIES.len() - string_props;
+                    track_data_queue.extend(track_data_chunks(
                         num_tracks,
                         num_scenes,
-                        TRACK_DATA_PROPERTIES.len(),
+                        scalar_props,
+                        string_props,
                         // TRACK_DATA_PROPERTIES is all track.*, no clip.*
                         // properties -- see track_chunks' doc comment for
                         // why that term must stay 0 here.
@@ -1472,14 +1480,12 @@ async fn poll_kind(
             }
             let version = counts.lock().ok().and_then(|c| c.script_version);
             if version.is_some_and(|v| v >= DETAIL_CLIP_WIRE_VERSION) {
-                register_and_send(
-                    table,
-                    poll_socket,
-                    now,
+                for addr in [
                     "/live/mixingpal/get/detail_clip",
-                    vec![],
-                )
-                .await;
+                    "/live/mixingpal/get/detail_device",
+                ] {
+                    register_and_send(table, poll_socket, now, addr, vec![]).await;
+                }
             }
         }
         PollKind::Meters => {
@@ -2262,10 +2268,11 @@ mod tests {
                 .expect("expected num_tracks, num_scenes, and the first track_data chunk");
         }
         assert_eq!(queue_built_for, Some((1200, 1)));
+        let expected_1200 = track_data_chunks(1200, 1, 2, 1, 0);
         assert_eq!(
             queue,
-            VecDeque::from([(597, 1194), (1194, 1200)]),
-            "chunks 2 and 3 must still be queued, not dropped"
+            VecDeque::from(expected_1200[1..].to_vec()),
+            "remaining chunks must still be queued, not dropped"
         );
 
         // A track was deleted mid-sweep: num_tracks drops to 800. Free the
@@ -2292,17 +2299,17 @@ mod tests {
         .await;
 
         assert_eq!(queue_built_for, Some((800, 1)));
-        // even_split(800, 597) == [(0,597), (597,800)]; the first chunk
-        // sends immediately and is popped, leaving only the second queued.
-        // Neither of the old (597,1194)/(1194,1200) ranges -- built against
-        // the stale 1200-track count -- may survive the rebuild.
+        let expected_800 = track_data_chunks(800, 1, 2, 1, 0);
         assert_eq!(
             queue,
-            VecDeque::from([(597, 800)]),
+            VecDeque::from(expected_800[1..].to_vec()),
             "the stale sweep must be discarded and rebuilt against the new count, \
              not finished or merged with the old one"
         );
-        assert_eq!(counts.lock().unwrap().inflight_track_data, Some((0, 597)));
+        assert_eq!(
+            counts.lock().unwrap().inflight_track_data,
+            Some((expected_800[0].0 as u32, expected_800[0].1 as u32))
+        );
     }
 
     #[tokio::test]

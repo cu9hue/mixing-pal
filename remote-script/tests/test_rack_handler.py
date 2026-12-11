@@ -98,3 +98,16 @@ class RackHandlerTests(unittest.TestCase):
         self.assertNotEqual(empty, fingerprint((0, "0")))
         for args in [(0,), (0, "0", 3), (-1, "0"), (0, "99"), (0, "bad")]:
             self.assertIsNone(fingerprint(args))
+
+    def test_device_identity_reports_class_active_and_sidechain_source(self):
+        comp = N(
+            name="SC Glue",
+            class_display_name="Glue Compressor",
+            is_active=True,
+            parameters=[N(name="Device On"), N(name="Threshold")],
+            input_routing_type=N(display_name="Kick"),
+            input_routing_channel=N(display_name="Post FX"),
+        )
+        callbacks = handler_for(comp)
+        reply = callbacks["/live/mixingpal/get/device/identity"]((0, "0"))
+        self.assertEqual(reply, (0, "0", "SC Glue", 2, "Glue Compressor", True, "Kick (Post FX)"))

@@ -8,6 +8,7 @@ import {
   SELECTED_DEVICE_ADDR,
   SELECTED_SLOT_ADDR,
   DETAIL_CLIP_ADDR,
+  DETAIL_DEVICE_ADDR,
 } from "./apply";
 import manifest from "../../shared/handled-addresses.json";
 
@@ -25,6 +26,7 @@ const handledOutsideFieldMaps = [
   SELECTED_DEVICE_ADDR,
   SELECTED_SLOT_ADDR,
   DETAIL_CLIP_ADDR,
+  DETAIL_DEVICE_ADDR,
 ];
 
 // This file is one half of the address-consistency tripwire from I4 in the

@@ -23,6 +23,7 @@ const STATE: SetState = {
   selectedDevice: null,
   selectedSlot: null,
   detailClip: null,
+  detailDevice: null,
   tracks: {
     0: { ...emptyTrack(), name: "Kick" },
     1: { ...emptyTrack(), name: "Pad Wide" },
@@ -61,6 +62,16 @@ describe("progressLabel", () => {
     expect(progressLabel("get_clips", {}, STATE)).toBe("listing the clips…");
     expect(progressLabel("get_selected_clip", {}, STATE)).toBe("reading the open clip…");
     expect(readLabel("get_selected_clip", null, true)).toBe("read the open clip");
+    expect(progressLabel("get_selected_device", {}, STATE)).toBe("looking at the selected device…");
+    expect(readLabel("get_selected_device", null, true)).toBe("looked at the selected device");
+    expect(progressLabel("get_track_overview", { track: 1 }, STATE)).toBe("reading Pad Wide…");
+    expect(readLabel("get_track_overview", "Pad Wide", true)).toBe("read Pad Wide");
+    expect(progressLabel("get_device_params", { channel: "master", track: 0, path: [0] }, STATE)).toBe(
+      "looking at a device on Master…",
+    );
+    expect(progressLabel("get_rack_contents", { channel: "return", track: 1, path: [0] }, STATE)).toBe(
+      "opening the rack on Return 1…",
+    );
     expect(progressLabel("get_mixer", {}, STATE)).toBe("reading the mixer…");
     expect(progressLabel("get_mixer", { track: 1 }, STATE)).toBe("reading the mixer for Pad Wide…");
     expect(progressLabel("get_arrangement", {}, STATE)).toBe("mapping the arrangement…");

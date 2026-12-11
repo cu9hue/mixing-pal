@@ -27,6 +27,7 @@ const PHRASE: Record<string, (trackName: string) => string> = {
   get_sample: (t) => `looking at a sample on ${t}…`,
   get_mixer: (t) => `reading the mixer for ${t}…`,
   get_arrangement: (t) => `mapping the arrangement for ${t}…`,
+  get_track_overview: (t) => `reading ${t}…`,
 };
 
 const PAST_PHRASE: Record<string, (trackName: string) => string> = {
@@ -38,6 +39,7 @@ const PAST_PHRASE: Record<string, (trackName: string) => string> = {
   get_sample: (t) => `looked at a sample on ${t}`,
   get_mixer: (t) => `read the mixer for ${t}`,
   get_arrangement: (t) => `mapped the arrangement for ${t}`,
+  get_track_overview: (t) => `read ${t}`,
 };
 
 const FALLBACK: Record<string, string> = {
@@ -49,6 +51,8 @@ const FALLBACK: Record<string, string> = {
   get_sample: "looking at a sample…",
   get_clips: "listing the clips…",
   get_selected_clip: "reading the open clip…",
+  get_selected_device: "looking at the selected device…",
+  get_track_overview: "reading a track…",
   get_arrangement: "mapping the arrangement…",
   get_device_chains: "listing the devices…",
   get_mixer: "reading the mixer…",
@@ -63,6 +67,8 @@ const PAST_FALLBACK: Record<string, string> = {
   get_sample: "looked at a sample",
   get_clips: "listed the clips",
   get_selected_clip: "read the open clip",
+  get_selected_device: "looked at the selected device",
+  get_track_overview: "read a track",
   get_arrangement: "mapped the arrangement",
   get_device_chains: "listed the devices",
   get_mixer: "read the mixer",
@@ -70,7 +76,12 @@ const PAST_FALLBACK: Record<string, string> = {
 
 export function trackName(args: unknown, state: SetState): string | null {
   if (typeof args !== "object" || args === null) return null;
-  const track = (args as Record<string, unknown>).track;
+  const record = args as Record<string, unknown>;
+  if (record.channel === "master") return "Master";
+  if (record.channel === "return") {
+    return typeof record.track === "number" ? `Return ${record.track}` : null;
+  }
+  const track = record.track;
   if (typeof track !== "number") return null;
   // A track in the mirror whose name has not arrived yet is no better than
   // an unknown track -- "reading null…" would be worse than the fallback.

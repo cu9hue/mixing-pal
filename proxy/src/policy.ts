@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { ApiError, readJson } from "./env";
 
+export const MAX_ROUNDS = 8;
+
 export const toolNames = z.enum(["get_track_detail", "get_clips", "get_clip_notes", "get_arrangement",
-  "get_arrangement_notes", "get_device_chains", "get_mixer", "get_device_params", "get_rack_contents", "get_sample", "get_selected_clip"]);
+  "get_arrangement_notes", "get_device_chains", "get_mixer", "get_device_params", "get_rack_contents",
+  "get_sample", "get_selected_clip", "get_selected_device", "get_track_overview"]);
 export const toolCall = z.object({ id: z.string().min(1).max(200), type: z.literal("function"),
   function: z.object({ name: toolNames, arguments: z.string().max(65_536) }) });
 const message = z.object({ role: z.enum(["system", "user", "assistant", "tool"]),
@@ -10,13 +13,13 @@ const message = z.object({ role: z.enum(["system", "user", "assistant", "tool"])
   tool_call_id: z.string().max(200).optional() });
 
 export const completionInput = z.object({
-  turn_id: z.uuid(), request_id: z.uuid(), round: z.number().int().min(1).max(6),
+  turn_id: z.uuid(), request_id: z.uuid(), round: z.number().int().min(1).max(MAX_ROUNDS),
   capture_epoch: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullish(),
   app_version: z.string().regex(/^\d+\.\d+\.\d+$/).max(32), wire_version: z.number().int().min(1).max(10000),
   body: z.object({ messages: z.array(message).min(1).max(512),
     tools: z.array(z.object({ type: z.literal("function"), function: z.object({
       name: toolNames, description: z.string().max(8000), parameters: z.record(z.string(), z.unknown()),
-    }) })).min(1).max(11),
+    }) })).min(1).max(13),
   }),
 });
 export type CompletionInput = z.infer<typeof completionInput>;
@@ -111,7 +114,7 @@ export async function serving(appVersion: string): Promise<[ModelPolicy, string[
 
 export function providerBody(input: CompletionInput, p: ModelPolicy, only: string[]) {
   return { model: p.model, messages: input.body.messages, tools: input.body.tools,
-    tool_choice: "auto", max_tokens: MAX_OUTPUT, stream: true, reasoning: { effort: "low" },
+    tool_choice: input.round >= MAX_ROUNDS ? "none" : "auto", max_tokens: MAX_OUTPUT, stream: true, reasoning: { effort: "low" },
     // The approved hosts differ up to 10x in speed at the same moment, and by
     // time of day; without a sort OpenRouter favours the cheapest, not the fastest.
     provider: { only, sort: "throughput", require_parameters: true, data_collection: "deny", zdr: true,

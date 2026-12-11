@@ -125,6 +125,12 @@ pub struct ClipNotes {
     pub note_range: Option<LoopRegion>,
     pub loop_region: Option<LoopRegion>,
     pub loop_state_known: bool,
+    /// Assigned clip groove name and global groove amount (0..1), when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groove: Option<(String, f64)>,
+    /// True when the clip itself is muted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip_muted: Option<bool>,
     /// Set when at least one window never answered even at the floor. The
     /// notes returned are then a real but partial read, and saying so is the
     /// whole point: the model must not present part of a clip as all of it.
@@ -298,41 +304,29 @@ pub async fn get_notes_at(
     clip: i32,
     timeout: Duration,
 ) -> Result<ClipNotes, QueryError> {
-    // An empty clip slot makes `clip` None inside the handler, which raises
-    // and answers nothing -- so this failing is also how "there is no clip
-    // here" reaches the caller, distinct from "the clip has no notes".
-    // The length and the note count are independent, so they go out
-    // together: `addrs.length` is `KeyArity::Args(2)` and `addrs.num_notes`
-    // is a different address, so the two are trivially distinguishable and
-    // AbletonOSC answers both inside the same ~100 ms tick
-    // (`osc_server.process()` drains the whole socket per tick). Asking for
-    // the count therefore costs no round trip at all.
-    let (length_reply, count_reply) = tokio::join!(
-        q.query(
-            addrs.length,
-            vec![OscType::Int(track), OscType::Int(clip)],
-            timeout,
-        ),
-        q.query(
+    // Query num_notes first: on current connectors it returns the complete
+    // session snapshot (including length, markers, loop, groove, mute) or an
+    // explicit "empty_slot" / "not_midi_clip" status in one tick. Only fall
+    // back to addrs.length when the snapshot is absent (legacy connector),
+    // which avoids a 2-second stall on empty slots.
+    let count_reply = q
+        .query(
             addrs.num_notes,
             vec![OscType::Int(track), OscType::Int(clip)],
             timeout / COUNT_HINT_TIMEOUT_DIVISOR,
         )
-    );
+        .await;
     if let Some(OscType::String(status)) = count_reply.as_ref().ok().and_then(|r| r.get(2)) {
         if matches!(status.as_str(), "not_midi_clip" | "empty_slot") {
             return Ok(ClipNotes {
                 notes: Vec::new(),
-                length_beats: length_reply
-                    .as_ref()
-                    .ok()
-                    .and_then(|r| r.get(2))
-                    .and_then(as_f64)
-                    .unwrap_or(0.0),
+                length_beats: 0.0,
                 source_start_beats: None,
                 note_range: None,
                 loop_region: None,
                 loop_state_known: false,
+                groove: None,
+                clip_muted: None,
                 missing_reason: Some(status.clone()),
             });
         }
@@ -347,10 +341,19 @@ pub async fn get_notes_at(
     // null}, i.e. an invented "this clip is empty" the reply never said.
     let length = match &snapshot {
         Some(snapshot) => snapshot.length as f32,
-        None => length_reply?
-            .get(2)
-            .and_then(as_f64)
-            .ok_or(QueryError::NoReply)? as f32,
+        None => {
+            let length_reply = q
+                .query(
+                    addrs.length,
+                    vec![OscType::Int(track), OscType::Int(clip)],
+                    timeout,
+                )
+                .await;
+            length_reply?
+                .get(2)
+                .and_then(as_f64)
+                .ok_or(QueryError::NoReply)? as f32
+        }
     };
 
     // The count is a HINT, not data: it only decides how wide the first
@@ -516,6 +519,8 @@ pub async fn get_notes_at(
         note_range: range,
         loop_region: snapshot.as_ref().and_then(|s| s.loop_region.clone()),
         loop_state_known: snapshot.is_some(),
+        groove: snapshot.as_ref().and_then(|s| s.groove.clone()),
+        clip_muted: snapshot.as_ref().and_then(|s| s.clip_muted),
         missing_reason,
     })
 }
@@ -527,6 +532,8 @@ struct SessionSnapshot {
     start_marker: f64,
     end_marker: f64,
     loop_region: Option<LoopRegion>,
+    groove: Option<(String, f64)>,
+    clip_muted: Option<bool>,
 }
 
 impl SessionSnapshot {
@@ -545,7 +552,7 @@ impl SessionSnapshot {
 }
 
 fn decode_session_snapshot(reply: &[OscType]) -> Option<SessionSnapshot> {
-    if reply.len() != 10 {
+    if reply.len() != 10 && reply.len() != 13 {
         return None;
     }
     let digest = match &reply[3] {
@@ -572,12 +579,29 @@ fn decode_session_snapshot(reply: &[OscType]) -> Option<SessionSnapshot> {
     {
         return None;
     }
+    let (groove, clip_muted) = if reply.len() == 13 {
+        let groove_name = match &reply[10] {
+            OscType::String(s) if !s.is_empty() => Some(crate::tools::fence::fence(s)),
+            OscType::String(_) => None,
+            _ => return None,
+        };
+        let groove_amount = as_f64(&reply[11])?.clamp(0.0, 1.3);
+        let muted = as_bool(&reply[12])?;
+        (
+            groove_name.map(|n| (n, groove_amount)),
+            muted.then_some(true),
+        )
+    } else {
+        (None, None)
+    };
     Some(SessionSnapshot {
         digest,
         length,
         start_marker,
         end_marker,
         loop_region,
+        groove,
+        clip_muted,
     })
 }
 

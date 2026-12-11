@@ -75,8 +75,17 @@ export function recentOutcomes(log: Outcome[], max: number): { record: Outcome; 
     .map(({ record, before }) => ({ record, before }));
 }
 
-export function withTrackRead(tracks: string[], args: unknown, state: SetState): string[] {
-  const index = typeof args === "object" && args !== null ? (args as { track?: unknown }).track : undefined;
+export function withTrackRead(tracks: string[], args: unknown, state: SetState, toolName?: string): string[] {
+  const record = typeof args === "object" && args !== null ? (args as { track?: unknown; channel?: unknown }) : null;
+  if (record?.channel === "master" || record?.channel === "return") return tracks;
+  let index = record?.track;
+  if (typeof index !== "number") {
+    if (toolName === "get_selected_clip" && state.detailClip) {
+      index = state.detailClip.track;
+    } else if (toolName === "get_selected_device" && state.detailDevice?.channel === "track") {
+      index = state.detailDevice.track;
+    }
+  }
   if (typeof index !== "number") return tracks;
   const name = state.tracks[index]?.name;
   return !name || tracks.includes(name) ? tracks : [...tracks, name];

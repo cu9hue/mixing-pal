@@ -1,6 +1,6 @@
 from typing import Tuple, Any
 from ..abletonosc.handler import AbletonOSCHandler
-from .rack_paths import parse_path, resolve
+from .rack_paths import parse_path, resolve, resolve_track
 from .sample_replies import ARRANGEMENT, DEVICE, SESSION, clip_reply, frames_reply, simpler_reply, status_reply
 
 
@@ -22,6 +22,8 @@ class SampleHandler(AbletonOSCHandler):
         def clip_of(track, kind, target):
             """(clip, None), or (None, status) when there is none."""
             if not target.isascii() or not target.isdigit() or len(target) > 10:
+                return None, "no_such_target"
+            if bool(getattr(track, "is_foldable", False)):
                 return None, "no_such_target"
             index = int(target)
             if kind == SESSION:
@@ -62,11 +64,13 @@ class SampleHandler(AbletonOSCHandler):
                 return None
             if kind not in (SESSION, ARRANGEMENT, DEVICE):
                 return None
-            tracks = self.song.tracks
-            if track_index < 0 or track_index >= len(tracks):
+            if kind != DEVICE and track_index < 0:
+                return None
+            track = resolve_track(self.song, track_index)
+            if track is None:
                 return None
             try:
-                return target_of(tracks[track_index], kind, target, (track_index, kind, target))
+                return target_of(track, kind, target, (track_index, kind, target))
             except Exception:
                 # Never raise out of a handler; see view.py.
                 return None

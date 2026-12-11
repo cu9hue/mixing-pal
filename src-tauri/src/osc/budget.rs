@@ -78,6 +78,9 @@ pub fn param_windows(num_params: usize) -> Vec<(usize, usize)> {
 /// name, longer than any stock Live parameter.
 const BYTES_PER_PARAM_STRING: usize = 64;
 
+/// Maximum parameter strings per OSC datagram window.
+pub const MAX_PARAM_STRINGS_PER_WINDOW: usize = (MAX_DATAGRAM - HEADER_SLACK) / BYTES_PER_PARAM_STRING;
+
 /// Windows over a device's parameter list for the STRING-valued ranged
 /// queries -- `/live/device/get/parameters/name_range` and
 /// `.../value_string_range`.
@@ -91,7 +94,7 @@ const BYTES_PER_PARAM_STRING: usize = 64;
 ///
 /// Derived from `MAX_DATAGRAM` rather than hardcoded, so it tracks the cap.
 pub fn param_string_windows(num_params: usize) -> Vec<(usize, usize)> {
-    even_split(num_params, (MAX_DATAGRAM - HEADER_SLACK) / BYTES_PER_PARAM_STRING)
+    even_split(num_params, MAX_PARAM_STRINGS_PER_WINDOW)
 }
 
 /// Known ceiling: `track_data` takes only a track range, and clip values are
@@ -115,6 +118,34 @@ pub fn param_string_windows(num_params: usize) -> Vec<(usize, usize)> {
 /// than one distinct range at a time, which is what makes the zombie-reply
 /// misattribution race in the whole-branch review possible. Pass 0 when
 /// none of the requested properties are `clip.*`.
+/// Conservative byte ceiling for one track name in `track_data`: covers
+/// ~120 UTF-8 bytes of name plus NUL/padding and type tag.
+const BYTES_PER_TRACK_NAME: usize = 128;
+
+/// Byte-aware track chunking for `track_data` when one or more requested
+/// `track.*` properties are strings (such as `track.name`).
+///
+/// Using `BYTES_PER_VALUE = 5` for `track.name` packs ~597 tracks into a
+/// single datagram, which overflows `MAX_DATAGRAM` (9216 bytes) as soon as
+/// track names exceed ~15 bytes on a large set.
+pub fn track_data_chunks(
+    num_tracks: usize,
+    num_scenes: usize,
+    scalar_props: usize,
+    string_props: usize,
+    clip_props: usize,
+) -> Vec<(usize, usize)> {
+    let bytes_per_track = scalar_props * BYTES_PER_VALUE
+        + string_props * BYTES_PER_TRACK_NAME
+        + clip_props * num_scenes.max(1) * BYTES_PER_VALUE;
+    let tracks_per_chunk = ((MAX_DATAGRAM - HEADER_SLACK) / bytes_per_track.max(1)).max(1);
+    even_split(num_tracks, tracks_per_chunk)
+        .into_iter()
+        .map(|(start, span)| (start, start + span))
+        .collect()
+}
+
+#[cfg(any(test, feature = "bench"))]
 pub fn track_chunks(
     num_tracks: usize,
     num_scenes: usize,
@@ -408,6 +439,17 @@ mod tests {
         }
         assert_eq!(chunks[0].0, 0);
         assert_eq!(chunks.last().unwrap().1, 50);
+    }
+
+    #[test]
+    fn track_data_chunks_splits_large_sets_by_string_name_bytes() {
+        // 50 tracks with 1 string + 2 scalar props fits in one datagram (50 * 138 = 6900 <= 8960).
+        assert_eq!(track_data_chunks(50, 8, 2, 1, 0), vec![(0, 50)]);
+        // 100 tracks splits cleanly so long/Unicode track names cannot overflow 9216 bytes.
+        let chunks = track_data_chunks(100, 8, 2, 1, 0);
+        assert!(chunks.len() >= 2, "expected multiple chunks, got {chunks:?}");
+        assert_eq!(chunks.first().unwrap().0, 0);
+        assert_eq!(chunks.last().unwrap().1, 100);
     }
 
     #[test]

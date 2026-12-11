@@ -275,4 +275,47 @@ describe("the focus line", () => {
     );
     expect(out).toContain("FOCUS  open Session audio slot 3 «Break.wav» on «Pad»");
   });
+
+  it("reports detailDevice for nested, return, and master devices and suppresses empty slot on v17+", () => {
+    const out = buildContext(
+      {
+        ...focused,
+        scriptVersion: 17,
+        loop: false,
+        detailDevice: {
+          channel: "track",
+          track: 2,
+          path: "0.1.0",
+          name: "EQ Eight",
+          className: "EQ Eight",
+          isRack: false,
+          isActive: false,
+        },
+        detailClip: null,
+        selectedSlot: { track: 2, scene: 0 },
+      },
+      "",
+    );
+    expect(out).toContain("FOCUS  selected device «EQ Eight» [off] on «Pad» at path 0.1.0");
+    expect(out).not.toContain("selected Session slot");
+
+    const masterOut = buildContext(
+      {
+        ...focused,
+        loop: false,
+        selectedSlot: null,
+        detailDevice: {
+          channel: "master",
+          track: 0,
+          path: "0",
+          name: "Limiter",
+          className: "Limiter",
+          isRack: false,
+          isActive: true,
+        },
+      },
+      "",
+    );
+    expect(masterOut).toContain("FOCUS  selected device «Limiter» on Master");
+  });
 });

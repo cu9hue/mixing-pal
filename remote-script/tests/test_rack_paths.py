@@ -146,10 +146,51 @@ class ChainsOfTests(unittest.TestCase):
         rack = FakeDevice("Drum Rack", drum_pads=[FakePad(36, "Multi", [a, b])])
         entries = rack_paths.chains_of(rack)
         self.assertEqual([(c, n, name, m, solo) for c, n, name, m, solo, _ in entries],
-                         [(a, 36, "Body", True, False), (b, 36, "Click", False, True)])
+                         [(a, 36, "Multi: Body", True, False), (b, 36, "Multi: Click", False, True)])
         track = FakeTrack([rack])
         self.assertIs(rack_paths.resolve(track, [0, 0, 0]), a.devices[0])
         self.assertIs(rack_paths.resolve(track, [0, 1, 0]), b.devices[0])
+
+    def test_nested_rack_sample_name_skips_nested_drum_rack(self):
+        sample = type("Sample", (), {"file_path": "/Samples/909_Kick.wav"})()
+        simpler = FakeDevice("Simpler")
+        simpler.sample = sample
+        inner = FakeDevice("Inner", chains=[FakeChain("Sub", [simpler])])
+        outer = FakeDevice("Outer", chains=[FakeChain("Main", [inner])])
+        self.assertEqual(rack_paths.chains_of(outer)[0][5], "909_Kick.wav")
+
+        # An Instrument Rack chain wrapping a Drum Rack must NOT inherit pad 0's sample.
+        kit = FakeDevice("Drum Rack", drum_pads=[FakePad(36, "Kick", [FakeChain("Kick", [simpler])])])
+        wrapper = FakeDevice("Wrapper", chains=[FakeChain("Full Kit", [kit])])
+        self.assertIsNone(rack_paths.chains_of(wrapper)[0][5])
+
+    def test_resolve_samples_false_only_reads_samples_in_the_emitted_window(self):
+        class ExplodingSimpler(FakeDevice):
+            @property
+            def sample(self):
+                raise AssertionError("sample read outside emitted window")
+        good = FakeDevice("Simpler")
+        good.sample = type("Sample", (), {"file_path": "/S/Hat.wav"})()
+        rack = FakeDevice("Drum Rack", drum_pads=[
+            FakePad(36, "Kick", [FakeChain("Kick", [ExplodingSimpler("Simpler")])]),
+            FakePad(42, "Hat", [FakeChain("Hat", [good])]),
+        ])
+        entries = rack_paths.chains_of(rack, resolve_samples=False)
+        (record,) = rack_paths.build_window(entries, 1, 1)
+        self.assertEqual(record[4], "Hat.wav")
+
+    def test_resolve_track_supports_regular_master_and_returns(self):
+        t0 = FakeTrack([])
+        master = FakeTrack([])
+        ret0 = FakeTrack([])
+        ret1 = FakeTrack([])
+        song = type("Song", (), {"tracks": [t0], "master_track": master, "return_tracks": [ret0, ret1]})()
+        self.assertIs(rack_paths.resolve_track(song, 0), t0)
+        self.assertIs(rack_paths.resolve_track(song, -1), master)
+        self.assertIs(rack_paths.resolve_track(song, -2), ret0)
+        self.assertIs(rack_paths.resolve_track(song, -3), ret1)
+        self.assertIsNone(rack_paths.resolve_track(song, 1))
+        self.assertIsNone(rack_paths.resolve_track(song, -4))
 
     def test_a_kit_of_entirely_empty_pads_lists_nothing(self):
         rack = FakeDevice("Drum Rack", drum_pads=[FakePad(i, str(i), []) for i in range(128)])

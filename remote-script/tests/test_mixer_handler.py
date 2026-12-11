@@ -68,6 +68,16 @@ class TrackMixerTests(unittest.TestCase):
         for args in [(), (1,), (-1,), ("x",), (0, 1)]:
             self.assertIsNone(callback(args))
 
+    def test_split_stereo_pan_reports_both_sides(self):
+        t = track("Wide Synth")
+        t.mixer_device.panning_mode = 1
+        t.mixer_device.left_split_stereo = param("35L", 1)
+        t.mixer_device.right_split_stereo = param("40R", 0)
+        song = N(tracks=[t], return_tracks=[], master_track=None)
+        reply = handlers(song)["/live/mixingpal/get/track_mixer"]((0,))
+        self.assertEqual(reply[3], "L/R split: 35L / 40R")
+        self.assertEqual(reply[4], 1)
+
 
 class ReturnAndMasterTests(unittest.TestCase):
     def test_a_return_reports_its_level_and_chain(self):

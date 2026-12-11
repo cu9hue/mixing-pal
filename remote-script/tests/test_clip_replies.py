@@ -74,5 +74,26 @@ class NotesWindowReplyTests(unittest.TestCase):
             self.assertEqual(len(body), count * 6)
 
 
+class SessionSnapshotReplyTests(unittest.TestCase):
+    def test_appends_groove_and_mute_when_present(self):
+        class FakeGroove(object):
+            name = "MPC 16 Swing-62"
+        class FakeClip(object):
+            name = "Hats"
+            length = 4.0
+            looping = True
+            loop_start = 0.0
+            loop_end = 4.0
+            start_marker = 0.0
+            end_marker = 4.0
+            muted = True
+            has_groove = True
+            groove = FakeGroove()
+        reply = clip_replies.session_snapshot_reply(
+            1, 0, FakeClip(), [FakeNote(60, 0.0, 0.5, 100, False)], groove_amount=0.65
+        )
+        self.assertEqual(reply[10:], ("MPC 16 Swing-62", 0.65, True))
+
+
 if __name__ == "__main__":
     unittest.main()

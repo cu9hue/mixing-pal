@@ -82,9 +82,8 @@ def _record_bytes(record):
     raise.
     """
     name = str(record[0]).encode("utf-8")
-    # Four floats occupy sixteen bytes. The boolean carries only an OSC type
-    # tag, which this estimator's header slack already covers.
-    return 4 * ((len(name) // 4) + 1) + 16
+    # Four floats occupy 16 bytes; all 8 fields also carry 1 OSC type-tag byte each.
+    return 4 * ((len(name) // 4) + 1) + 24
 
 
 def window_of(clips, start, span, budget=MAX_REPLY_BYTES):

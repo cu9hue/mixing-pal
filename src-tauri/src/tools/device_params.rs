@@ -1,10 +1,11 @@
-use crate::osc::budget::param_string_windows;
+use crate::osc::budget::{param_string_windows, MAX_PARAM_STRINGS_PER_WINDOW};
 use crate::osc::query::{LiveQuery, QueryError};
 use crate::tools::fence::fence;
 use crate::tools::path::DevicePath;
 use rosc::OscType;
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 /// Deliberately equal to `clip_notes::QUERY_TIMEOUT`; see that constant.
@@ -20,6 +21,11 @@ const MIN_WINDOW_PARAMS: usize = 8;
 /// The shared 16-page cap bounds parameter retries when Live does not answer.
 /// Keeping one constant prevents the tools' request limits from drifting.
 const MAX_WINDOWS: usize = crate::tools::clip_notes::MAX_WINDOWS;
+
+/// Filtered reads scan past the first 256 parameters so large synths and EQs
+/// can be searched in a single tool call.
+const MAX_FILTER_WINDOWS: usize = crate::tools::clip_notes::MAX_WINDOW_REQUESTS;
+const CONCURRENT_WINDOWS_PER_ROUND: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Param {
@@ -59,6 +65,12 @@ fn decode_states(reply: &[OscType], expect_start: usize, span: usize) -> Option<
 pub struct DeviceParams {
     /// Fenced: a device name is producer-controlled text.
     pub device: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_active: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sidechain_source: Option<String>,
     pub params: Vec<Param>,
     /// The device's real parameter count, even when `truncated`.
     pub total: usize,
@@ -103,6 +115,100 @@ fn decode_strings(reply: &[OscType], expect_start: usize, span: usize) -> Option
     // after the sort rather than silent, but a decoder here refuses what it
     // cannot attribute instead of leaving that to a reader.
     (out.len() <= span).then_some(out)
+}
+
+/// Serializes concurrent parameter reads targeting the same `(track, path)`.
+///
+/// The ranged parameter addresses are `KeyArity::Args(3)` on `(track, path,
+/// start)` without `span`. Two concurrent reads of one device with different
+/// spans (e.g. an unfiltered 256-param page alongside a filtered full scan, or
+/// a halved retry) would otherwise join on `(track, path, start)` and cross-
+/// deliver mismatched spans. Weak entries reclaim themselves once no caller
+/// holds the lock, while reads on different devices remain fully concurrent.
+fn device_lock(track: i32, path: &DevicePath) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<(i32, String), Weak<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard.retain(|_, w| w.strong_count() > 0);
+    let key = (track, path.wire());
+    if let Some(existing) = guard.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    guard.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
+async fn fetch_filtered_window(
+    q: &LiveQuery,
+    track: i32,
+    path: &DevicePath,
+    start: usize,
+    span: usize,
+    needle: &str,
+    timeout: Duration,
+) -> Result<Option<Vec<Param>>, QueryError> {
+    let args = || {
+        vec![
+            OscType::Int(track),
+            OscType::String(path.wire()),
+            OscType::Int(start as i32),
+            OscType::Int(span as i32),
+        ]
+    };
+    // Phase 1: fetch parameter names only so non-matching windows never invoke
+    // VST `str_for_value` callbacks on Live's main thread.
+    let names_reply = q
+        .query("/live/device/get/parameters/name_range", args(), timeout)
+        .await?;
+    let Some(names) = decode_strings(&names_reply, start, span) else {
+        return Ok(None);
+    };
+    let matching: Vec<(usize, String)> = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| name.to_lowercase().contains(needle))
+        .map(|(n, name)| (n, name.clone()))
+        .collect();
+    if matching.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    // Phase 2: fetch formatted values and automation states only for windows
+    // that actually matched.
+    let (values, states) = tokio::join!(
+        q.query(
+            "/live/device/get/parameters/value_string_range",
+            args(),
+            timeout
+        ),
+        q.query(
+            "/live/device/get/parameters/automation_state_range",
+            args(),
+            timeout
+        ),
+    );
+    let (values, states) = (values?, states?);
+    let (Some(values), Some(states)) = (
+        decode_strings(&values, start, span),
+        decode_states(&states, start, span),
+    ) else {
+        return Ok(None);
+    };
+    if names.len() != values.len() || names.len() != states.len() {
+        return Ok(None);
+    }
+    Ok(Some(
+        matching
+            .into_iter()
+            .map(|(n, name)| Param {
+                index: start + n,
+                name,
+                value: values[n].clone(),
+                automation: states[n],
+            })
+            .collect(),
+    ))
 }
 
 async fn fetch_window(
@@ -169,18 +275,21 @@ async fn fetch_window(
     ))
 }
 
-/// `(track, path, name, num_parameters)` from
-/// `/live/mixingpal/get/device/identity`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DeviceIdentity {
+    pub name: String,
+    pub count: usize,
+    pub class_name: Option<String>,
+    pub is_active: Option<bool>,
+    pub sidechain_source: Option<String>,
+}
+
+/// `(track, path, name, num_parameters[, class_name, is_active, sidechain_source])`
+/// from `/live/mixingpal/get/device/identity`.
 ///
-/// One address in place of the two upstream ones this replaced, so a
-/// bracketed read costs two round trips rather than four -- and, unlike
-/// `/live/device/get/name`, it resolves a path, which is the only way to
-/// name a device inside a Rack at all.
-///
-/// The name is fenced here rather than at the call site: it is
-/// producer-controlled text and there is exactly one route from this reply
-/// into a prompt.
-pub(crate) fn decode_identity(reply: &[OscType]) -> Option<(String, usize)> {
+/// The name and optional strings are fenced here rather than at the call site:
+/// they are producer- or plugin-controlled text and go straight into a prompt.
+pub(crate) fn decode_identity(reply: &[OscType]) -> Option<DeviceIdentity> {
     let name = match reply.get(2)? {
         OscType::String(s) => fence(s),
         _ => return None,
@@ -191,23 +300,35 @@ pub(crate) fn decode_identity(reply: &[OscType]) -> Option<(String, usize)> {
         OscType::Int(n) if *n >= 0 => *n as usize,
         _ => return None,
     };
-    Some((name, count))
+    let class_name = match reply.get(4) {
+        Some(OscType::String(s)) if !s.is_empty() => Some(fence(s)),
+        _ => None,
+    };
+    let is_active = match reply.get(5) {
+        Some(OscType::Bool(b)) => Some(*b),
+        Some(OscType::Int(i)) => Some(*i != 0),
+        _ => None,
+    };
+    let sidechain_source = match reply.get(6) {
+        Some(OscType::String(s)) if !s.is_empty() => Some(fence(s)),
+        _ => None,
+    };
+    Some(DeviceIdentity {
+        name,
+        count,
+        class_name,
+        is_active,
+        sidechain_source,
+    })
 }
 
-/// The device's name and parameter count, or `None` for anything this
-/// decoder will not vouch for.
-///
-/// `None` covers a lost reply, a busy address, a transport failure and a
-/// refused reply alike. Callers must not read it as "nothing changed": an
-/// out-of-range path -- including the one left behind when the device being
-/// read is deleted -- answers nothing, and no reply is byte-identical to a
-/// lost datagram.
+/// The device's identity, or `None` for anything this decoder will not vouch for.
 pub(crate) async fn device_identity(
     q: &LiveQuery,
     track: i32,
     path: &DevicePath,
     timeout: Duration,
-) -> Option<(String, usize)> {
+) -> Option<DeviceIdentity> {
     q.query(
         "/live/mixingpal/get/device/identity",
         vec![OscType::Int(track), OscType::String(path.wire())],
@@ -219,105 +340,157 @@ pub(crate) async fn device_identity(
     .and_then(decode_identity)
 }
 
-/// Fetches one device's parameters, paged.
-///
-/// Windows are fetched one at a time. They *could* run concurrently -- the
-/// ranged addresses are `KeyArity::Args(3)`, so `(track, path, start)`
-/// distinguishes them -- but a device is at most two windows after the cap
-/// and the added failure-handling is not worth one Live tick.
+/// Fetches one device's parameters, paged, optionally filtered by case-insensitive
+/// substring against parameter names.
+#[cfg(any(test, feature = "bench"))]
 pub async fn get_device_params(
-    q: &LiveQuery,
+    q: &Arc<LiveQuery>,
     track: i32,
     path: &DevicePath,
     offset: usize,
     timeout: Duration,
 ) -> Result<DeviceParams, QueryError> {
+    get_device_params_filtered(q.clone(), track, path, offset, None, timeout).await
+}
+
+pub async fn get_device_params_filtered(
+    q: Arc<LiveQuery>,
+    track: i32,
+    path: &DevicePath,
+    offset: usize,
+    filter: Option<&str>,
+    timeout: Duration,
+) -> Result<DeviceParams, QueryError> {
+    let lock = device_lock(track, path);
+    let _device_guard = lock.lock().await;
+
+    let filter_needle = filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase);
+
     // No reply here is also how "there is no device at that path" arrives:
     // the Remote Script raises inside Live and sends nothing, which is
-    // byte-identical to a lost reply. See the spec's Devices section,
-    // under "One error that cannot be distinguished".
-    let Some((device_name, total)) = device_identity(q, track, path, timeout).await else {
+    // byte-identical to a lost reply.
+    let Some(identity) = device_identity(&q, track, path, timeout).await else {
         return Err(QueryError::NoReply);
     };
-
-    let end = offset.saturating_add(MAX_PARAMS).min(total);
+    let total = identity.count;
+    // Bound initial allocation against an untrusted loopback UDP count.
+    let max_scan = if filter_needle.is_some() {
+        MAX_FILTER_WINDOWS * MAX_PARAM_STRINGS_PER_WINDOW
+    } else {
+        MAX_PARAMS
+    };
+    let end = offset.saturating_add(max_scan).min(total);
     let wanted = end.saturating_sub(offset);
     let mut queue: VecDeque<(usize, usize)> = param_string_windows(wanted)
-        .into_iter().map(|(start, span)| (offset + start, span)).collect();
+        .into_iter()
+        .map(|(start, span)| (offset + start, span))
+        .collect();
+    let max_windows = if filter_needle.is_some() {
+        MAX_FILTER_WINDOWS
+    } else {
+        MAX_WINDOWS
+    };
+
     let mut params: Vec<Param> = Vec::new();
     let mut missing_reason = None;
     let mut windows_used = 0usize;
+    let mut first_dropped_index: Option<usize> = None;
+    let mut earliest_uncompleted: Option<usize> = (end < total).then_some(end);
 
-    while let Some((start, span)) = queue.pop_front() {
-        if windows_used >= MAX_WINDOWS {
+    while !queue.is_empty() {
+        // When a filtered scan already collected > MAX_PARAMS matches, drop any
+        // queued windows strictly past the cutoff while still running earlier
+        // retries so no gap can open before the cutoff.
+        if let Some(cutoff) = first_dropped_index {
+            queue.retain(|&(start, _)| start < cutoff);
+            if queue.is_empty() {
+                break;
+            }
+        }
+        let room = max_windows.saturating_sub(windows_used);
+        if room == 0 {
+            if let Some(&(start, _)) = queue.front() {
+                earliest_uncompleted =
+                    Some(earliest_uncompleted.map_or(start, |cur| cur.min(start)));
+            }
             missing_reason = Some("too_large".to_string());
             break;
         }
-        windows_used += 1;
+        let batch_len = queue.len().min(CONCURRENT_WINDOWS_PER_ROUND).min(room);
+        let batch: Vec<(usize, usize)> = (0..batch_len).filter_map(|_| queue.pop_front()).collect();
+        windows_used += batch.len();
 
-        match fetch_window(q, track, path, start, span, timeout).await {
-            Ok(Some(mut window)) => params.append(&mut window),
-            // Last writer wins across windows: a `malformed_reply` followed
-            // by a `too_large` reports only `too_large`. Left that way on
-            // purpose -- both say the same thing to the model, "this read is
-            // partial", and the exact mix of causes across windows would
-            // cost a list to carry and change no answer.
-            Ok(None) => missing_reason = Some("malformed_reply".to_string()),
-            // Halve and retry: the reply may simply have been too large for
-            // one datagram. Windows tile as [start, start + span), so the
-            // halves neither overlap nor leave a gap. LiveQuery::query has
-            // already cancelled the dead table entry, which is what lets
-            // the halved retry -- same (track, path, start) key, only a
-            // different span -- register fresh instead of joining a
-            // request that will never be answered.
-            Err(QueryError::NoReply) if span > MIN_WINDOW_PARAMS => {
-                let half = span / 2;
-                queue.push_front((start + half, span - half));
-                queue.push_front((start, half));
+        let inflight: Vec<_> = batch
+            .iter()
+            .map(|&(start, span)| {
+                let q = q.clone();
+                let path = path.clone();
+                let needle = filter_needle.clone();
+                tokio::spawn(async move {
+                    match needle {
+                        Some(n) => {
+                            fetch_filtered_window(&q, track, &path, start, span, &n, timeout).await
+                        }
+                        None => fetch_window(&q, track, &path, start, span, timeout).await,
+                    }
+                })
+            })
+            .collect();
+
+        let mut retries: Vec<(usize, usize)> = Vec::new();
+        for (&(start, span), handle) in batch.iter().zip(inflight) {
+            match handle.await {
+                Ok(Ok(Some(window))) => {
+                    params.extend(window);
+                }
+                Ok(Ok(None)) => {
+                    earliest_uncompleted =
+                        Some(earliest_uncompleted.map_or(start, |cur| cur.min(start)));
+                    missing_reason = Some("malformed_reply".to_string());
+                }
+                Ok(Err(QueryError::NoReply)) if span > MIN_WINDOW_PARAMS => {
+                    let half = span / 2;
+                    retries.push((start, half));
+                    retries.push((start + half, span - half));
+                }
+                Ok(Err(QueryError::NoReply)) => {
+                    earliest_uncompleted =
+                        Some(earliest_uncompleted.map_or(start, |cur| cur.min(start)));
+                    missing_reason = Some("too_large".to_string());
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(_) => {
+                    earliest_uncompleted =
+                        Some(earliest_uncompleted.map_or(start, |cur| cur.min(start)));
+                    missing_reason = Some("window_task_failed".to_string());
+                }
             }
-            Err(QueryError::NoReply) => missing_reason = Some("too_large".to_string()),
-            Err(e) => return Err(e),
+        }
+        if filter_needle.is_some() && params.len() > MAX_PARAMS {
+            params.sort_by_key(|p| p.index);
+            let dropped = params[MAX_PARAMS].index;
+            first_dropped_index = Some(first_dropped_index.map_or(dropped, |cur| cur.min(dropped)));
+            params.truncate(MAX_PARAMS);
+        }
+        for pair in retries.into_iter().rev() {
+            queue.push_front(pair);
         }
     }
 
-    // `mod.rs` brackets this call with the TRACK's mirrored identity, which
-    // catches the track moving but can never catch the DEVICE moving:
-    // devices are deliberately not mirrored, so there is nothing local to
-    // compare against. Delete device 0 while this loop is running and the
-    // name fetched at the top pairs with the next device's parameters --
-    // plausible, wrong, unfalsifiable, and reported as fresh. The
-    // paging window reaches ~32s on a slow set and the producer is, by
-    // definition, working in Live while asking.
-    //
-    // The name alone does not identify a device: stock names are not
-    // unique, and two default-named `EQ Eight`s on one track is an ordinary
-    // chain. Delete the first mid-page and the name still matches, so the
-    // check would pass on a merge of two devices' windows. Re-reading
-    // `num_parameters` alongside it costs one more message on a call that
-    // already issues 2N+3 and catches every same-name device whose
-    // parameter count differs. Identical twins with identical counts still
-    // defeat it -- recorded in the spec's Known limits, not papered over.
-    let observed = device_identity(q, track, path, timeout).await;
-    // Once identity is in doubt, the parameters cannot be attributed to a device.
-    let verified = matches!(&observed, Some((name, count)) if *name == device_name && *count == total);
+    let observed = device_identity(&q, track, path, timeout).await;
+    let verified = matches!(
+        &observed,
+        Some(obs) if obs.name == identity.name && obs.count == total
+    );
     match observed {
-        Some((name, count)) if name == device_name && count == total => {}
-        // Observed different: something really did move under the loop.
+        Some(obs) if obs.name == identity.name && obs.count == total => {}
         Some(_) => {
             params.clear();
             missing_reason = Some("topology_changed".to_string());
         }
-        // Not observed at all -- no reply, a busy address, a transport
-        // failure, a reply this decoder refused. Reporting `topology_changed`
-        // here would assert an event nobody witnessed, to a producer who
-        // knows they touched nothing. Fails closed either way; the two say
-        // different things and are worth telling apart.
-        //
-        // This is NOT "probably nothing changed", though: deleting the LAST
-        // device in the chain -- the very one being read -- also lands here
-        // rather than on `topology_changed`, because the now-out-of-range
-        // index answers nothing and "no reply" is byte-identical to a lost
-        // datagram.
         None => {
             params.clear();
             missing_reason = Some("device_identity_unverified".to_string());
@@ -325,14 +498,33 @@ pub async fn get_device_params(
     }
 
     params.sort_by_key(|p| p.index);
-    let mut next = offset;
-    for param in &params {
-        if param.index != next { break; }
-        next += 1;
-    }
-    let next_offset = (verified && next < total).then_some(next);
+    let next_offset = if filter_needle.is_some() {
+        let resume = match (first_dropped_index, earliest_uncompleted) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        if verified {
+            resume.filter(|&idx| idx < total)
+        } else {
+            None
+        }
+    } else {
+        let mut next = offset;
+        for param in &params {
+            if param.index != next {
+                break;
+            }
+            next += 1;
+        }
+        (verified && next < total).then_some(next)
+    };
     Ok(DeviceParams {
-        device: device_name,
+        device: identity.name,
+        class_name: identity.class_name,
+        is_active: identity.is_active,
+        sidechain_source: identity.sidechain_source,
         params,
         total,
         truncated: next_offset.is_some(),
@@ -586,9 +778,37 @@ mod tests {
 
     #[test]
     fn decode_identity_refuses_every_reply_it_cannot_vouch_for() {
-        use rosc::OscType::{Int, String as S};
+        use rosc::OscType::{Bool, Int, String as S};
         let good = vec![Int(0), S("0.4.1".into()), S("Operator".into()), Int(12)];
-        assert_eq!(decode_identity(&good), Some((fence("Operator"), 12)));
+        assert_eq!(
+            decode_identity(&good),
+            Some(DeviceIdentity {
+                name: fence("Operator"),
+                count: 12,
+                class_name: None,
+                is_active: None,
+                sidechain_source: None,
+            })
+        );
+        let extended = vec![
+            Int(0),
+            S("0".into()),
+            S("SC Glue".into()),
+            Int(10),
+            S("Glue Compressor".into()),
+            Bool(true),
+            S("Kick (Post FX)".into()),
+        ];
+        assert_eq!(
+            decode_identity(&extended),
+            Some(DeviceIdentity {
+                name: fence("SC Glue"),
+                count: 10,
+                class_name: Some(fence("Glue Compressor")),
+                is_active: Some(true),
+                sidechain_source: Some(fence("Kick (Post FX)")),
+            })
+        );
 
         // Truncated before the name, and before the count.
         assert!(decode_identity(&good[..2]).is_none());
@@ -940,6 +1160,61 @@ mod tests {
         assert!(beyond.params.is_empty());
         assert_eq!(beyond.next_offset, None);
         assert!(!beyond.truncated);
+    }
+
+    #[tokio::test]
+    async fn filter_scans_past_first_page_and_matches_case_insensitively() {
+        let (q, counts, _guard) = fake_live(fake(400)).await;
+        let path = path0();
+        // Only "Param 399" matches (in the 3rd window), so value_string_range is
+        // called once instead of 3 times.
+        let filtered = get_device_params_filtered(q, 0, &path, 0, Some("399"), FAST)
+            .await
+            .unwrap();
+        assert_eq!(filtered.params.len(), 1);
+        assert_eq!(filtered.params[0].index, 399);
+        assert!(!filtered.truncated);
+        assert_eq!(
+            *counts.lock().unwrap().get("/live/device/get/parameters/value_string_range").unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn filter_hitting_cap_returns_exact_resume_offset_and_pages_cleanly() {
+        let (q, _, _guard) = fake_live(fake(400)).await;
+        let path = path0();
+        // Every parameter name contains "param", so all 400 match.
+        let page1 = get_device_params_filtered(q.clone(), 0, &path, 0, Some("param"), FAST)
+            .await
+            .unwrap();
+        assert_eq!(page1.params.len(), MAX_PARAMS);
+        assert!(page1.truncated);
+        assert_eq!(page1.next_offset, Some(256));
+        let page2 = get_device_params_filtered(q, 0, &path, 256, Some("param"), FAST)
+            .await
+            .unwrap();
+        assert_eq!(page2.params.len(), 144);
+        assert_eq!(page2.params.first().unwrap().index, 256);
+        assert_eq!(page2.params.last().unwrap().index, 399);
+        assert!(!page2.truncated);
+        assert_eq!(page2.next_offset, None);
+    }
+
+    #[tokio::test]
+    async fn concurrent_filtered_and_unfiltered_reads_on_same_device_do_not_collide() {
+        let (q, _, _guard) = fake_live(fake(400)).await;
+        let path = path0();
+        let (a, b) = tokio::join!(
+            get_device_params_filtered(q.clone(), 0, &path, 0, None, FAST),
+            get_device_params_filtered(q, 0, &path, 0, Some("param"), FAST),
+        );
+        let a = a.unwrap();
+        let b = b.unwrap();
+        assert_eq!(a.missing_reason, None);
+        assert_eq!(b.missing_reason, None);
+        assert_eq!(a.params.len(), MAX_PARAMS);
+        assert_eq!(b.params.len(), MAX_PARAMS);
     }
 
 }

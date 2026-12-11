@@ -22,6 +22,7 @@ const BASE: SetState = {
   selectedDevice: null,
   selectedSlot: null,
   detailClip: null,
+  detailDevice: null,
   tracks: {},
 };
 

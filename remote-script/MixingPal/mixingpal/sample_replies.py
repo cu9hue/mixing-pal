@@ -14,7 +14,7 @@ from .rack_paths import MAX_REPLY_BYTES, osc_string_bytes
 
 SESSION, ARRANGEMENT, DEVICE = 0, 1, 2
 CLASSIC, ONE_SHOT, SLICING = 0, 1, 2
-SIMPLER, SAMPLER = "OriginalSimpler", "MultiSampler"
+SIMPLER, DRUM_CELL, SAMPLER = "OriginalSimpler", "DrumCell", "MultiSampler"
 
 # The address and type tags ride outside the fields counted below.
 HEADER_BYTES = 64
@@ -44,20 +44,29 @@ def status_reply(key, status):
     return tuple(key) + (status,)
 
 
-def played_intervals(looping, start_marker, loop_start, loop_end, length=None):
+def played_intervals(looping, start_marker, loop_start, loop_end, length=None, end_marker=None):
     """The source intervals a clip plays, in playback order, or None.
 
     `length` is an arrangement placement's length in source units; a session
     clip has none and gets what it can play when launched. Overlapping or
     touching intervals merge.
     """
-    if looping is None or loop_start is None or loop_end is None or loop_end <= loop_start:
+    if looping is None:
         return None
     if length is not None and length <= 0:
         return None
     if not looping:
-        end = loop_end if length is None else min(loop_end, loop_start + length)
-        return [(loop_start, end)]
+        lo = start_marker if start_marker is not None else loop_start
+        if end_marker is not None and loop_end is not None:
+            hi = min(end_marker, loop_end)
+        else:
+            hi = end_marker if end_marker is not None else loop_end
+        if lo is None or hi is None or hi <= lo:
+            return None
+        end = hi if length is None else min(hi, lo + length)
+        return [(lo, end)]
+    if loop_start is None or loop_end is None or loop_end <= loop_start:
+        return None
     if start_marker is None or start_marker >= loop_end:
         return None
     if length is None:
@@ -123,15 +132,17 @@ def clip_reply(key, clip, arrangement, tempo):
         return status_reply(key, "not_audio_clip")
     warping = read(clip, "warping")
     looping = read(clip, "looping")
-    start_marker, loop_start, loop_end = (read(clip, n) for n in ("start_marker", "loop_start", "loop_end"))
+    start_marker, end_marker, loop_start, loop_end = (
+        read(clip, n) for n in ("start_marker", "end_marker", "loop_start", "loop_end")
+    )
     placement = (read(clip, "start_time"), read(clip, "end_time")) if arrangement else (None, None)
     intervals = None
     if not arrangement:
-        intervals = played_intervals(looping, start_marker, loop_start, loop_end)
+        intervals = played_intervals(looping, start_marker, loop_start, loop_end, end_marker=end_marker)
     else:
         length = source_length(placement[0], placement[1], warping, tempo)
         if length is not None:
-            intervals = played_intervals(looping, start_marker, loop_start, loop_end, length)
+            intervals = played_intervals(looping, start_marker, loop_start, loop_end, length, end_marker=end_marker)
     to_frames = None
     if warping is True:
         to_frames = read(clip, "beat_to_sample_time")
@@ -198,6 +209,8 @@ def simpler_reply(key, device):
     kind = read(device, "class_name")
     if kind == SAMPLER:
         return status_reply(key, "sampler_not_readable")
+    if kind == DRUM_CELL:
+        return status_reply(key, "drum_sampler_not_readable")
     if kind != SIMPLER:
         return status_reply(key, "not_a_simpler")
     if read(device, "multi_sample_mode"):
