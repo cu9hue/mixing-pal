@@ -22,6 +22,7 @@ const STATE: SetState = {
   loopLength: null,
   selectedDevice: null,
   selectedSlot: null,
+  detailClip: null,
   tracks: {
     0: { ...emptyTrack(), name: "Kick" },
     1: { ...emptyTrack(), name: "Pad Wide" },
@@ -58,6 +59,8 @@ describe("progressLabel", () => {
       "opening the rack on Kick…",
     );
     expect(progressLabel("get_clips", {}, STATE)).toBe("listing the clips…");
+    expect(progressLabel("get_selected_clip", {}, STATE)).toBe("reading the open clip…");
+    expect(readLabel("get_selected_clip", null, true)).toBe("read the open clip");
     expect(progressLabel("get_mixer", {}, STATE)).toBe("reading the mixer…");
     expect(progressLabel("get_mixer", { track: 1 }, STATE)).toBe("reading the mixer for Pad Wide…");
     expect(progressLabel("get_arrangement", {}, STATE)).toBe("mapping the arrangement…");

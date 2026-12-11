@@ -6,6 +6,7 @@ import {
   SET_IDENTITY_ADDR,
   SELECTED_DEVICE_ADDR,
   SELECTED_SLOT_ADDR,
+  DETAIL_CLIP_ADDR,
   setIdentityFrom,
 } from "./apply";
 
@@ -253,5 +254,23 @@ describe("selection", () => {
 
   it("returns the same state for the same selection", () => {
     expect(applyDelta(selected, { addr: SELECTED_DEVICE_ADDR, args: [2, 1] })).toBe(selected);
+  });
+
+  it("stores, clears, and ignores malformed detail clip replies", () => {
+    const arr = applyDelta(emptySet(), {
+      addr: DETAIL_CLIP_ADDR,
+      args: ["arrangement", 0, 1, 1, "Hard Groove"],
+    });
+    expect(arr.detailClip).toEqual({
+      kind: "arrangement",
+      track: 0,
+      index: 1,
+      isMidi: true,
+      name: "Hard Groove",
+    });
+    expect(applyDelta(arr, { addr: DETAIL_CLIP_ADDR, args: ["arrangement", 0, 1, 1, "Hard Groove"] })).toBe(arr);
+    expect(applyDelta(arr, { addr: DETAIL_CLIP_ADDR, args: ["none", -1, -1, 0, ""] }).detailClip).toBeNull();
+    expect(applyDelta(arr, { addr: DETAIL_CLIP_ADDR, args: ["bogus", 0, 0, 1, ""] })).toBe(arr);
+    expect(applyDelta(arr, { addr: DETAIL_CLIP_ADDR, args: ["arrangement", 0] })).toBe(arr);
   });
 });

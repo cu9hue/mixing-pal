@@ -21,6 +21,7 @@ const BASE: SetState = {
   loopLength: null,
   selectedDevice: null,
   selectedSlot: null,
+  detailClip: null,
   tracks: {},
 };
 

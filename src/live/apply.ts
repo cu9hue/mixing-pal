@@ -1,4 +1,4 @@
-import { CuePoint, Delta, SetState, TrackState, emptyTrack } from "./model";
+import { CuePoint, Delta, DetailClip, SetState, TrackState, emptyTrack } from "./model";
 
 export function emptySet(): SetState {
   return {
@@ -21,6 +21,7 @@ export function emptySet(): SetState {
     loopLength: null,
     selectedDevice: null,
     selectedSlot: null,
+    detailClip: null,
   };
 }
 
@@ -104,6 +105,21 @@ export function setIdentityFrom(
 // Return is selected, or no device is; either way nothing on a regular track.
 export const SELECTED_DEVICE_ADDR = "/live/view/get/selected_device";
 export const SELECTED_SLOT_ADDR = "/live/view/get/selected_clip";
+export const DETAIL_CLIP_ADDR = "/live/mixingpal/get/detail_clip";
+
+/** The open clip in Clip View, null when none is open, undefined for a malformed reply. */
+function detailClipFrom(args: unknown[]): DetailClip | null | undefined {
+  if (args.length !== 5) return undefined;
+  const [kind, track, index, isMidi, name] = args;
+  if (typeof kind !== "string" || typeof track !== "number" || typeof index !== "number" || typeof name !== "string") {
+    return undefined;
+  }
+  const midiFlag = typeof isMidi === "boolean" ? isMidi : typeof isMidi === "number" ? isMidi !== 0 : undefined;
+  if (midiFlag === undefined) return undefined;
+  if (kind === "none") return null;
+  if ((kind !== "arrangement" && kind !== "session") || track < 0 || index < 0) return undefined;
+  return { kind, track, index, isMidi: midiFlag, name };
+}
 
 /** The two indices, null when either is -1, undefined for a reply of another shape. */
 function pairFrom(args: unknown[]): [number, number] | null | undefined {
@@ -113,6 +129,18 @@ function pairFrom(args: unknown[]): [number, number] | null | undefined {
 }
 
 export function applyDelta(state: SetState, delta: Delta): SetState {
+  if (delta.addr === DETAIL_CLIP_ADDR) {
+    const detailClip = detailClipFrom(delta.args);
+    if (detailClip === undefined) return state;
+    const same =
+      detailClip?.kind === state.detailClip?.kind &&
+      detailClip?.track === state.detailClip?.track &&
+      detailClip?.index === state.detailClip?.index &&
+      detailClip?.isMidi === state.detailClip?.isMidi &&
+      detailClip?.name === state.detailClip?.name;
+    return same ? state : { ...state, detailClip };
+  }
+
   if (delta.addr === SELECTED_DEVICE_ADDR) {
     const pair = pairFrom(delta.args);
     if (pair === undefined) return state;

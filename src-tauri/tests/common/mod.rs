@@ -279,6 +279,26 @@ pub async fn fake_live_recording(f: Value, requests: Arc<Mutex<Vec<String>>>) ->
                     let _ = live.send_to(app_port, &req.addr, reply).await;
                     continue;
                 }
+                "/live/mixingpal/get/detail_clip" => {
+                    let reply = match f["song"]["detailClip"].as_object() {
+                        Some(clip) => vec![
+                            OscType::String(clip.get("kind").and_then(|v| v.as_str()).unwrap_or("none").into()),
+                            OscType::Int(clip.get("track").and_then(|v| v.as_i64()).unwrap_or(-1) as i32),
+                            OscType::Int(clip.get("index").and_then(|v| v.as_i64()).unwrap_or(-1) as i32),
+                            OscType::Int(i32::from(clip.get("isMidi").and_then(|v| v.as_bool()).unwrap_or(false))),
+                            OscType::String(clip.get("name").and_then(|v| v.as_str()).unwrap_or("").into()),
+                        ],
+                        None => vec![
+                            OscType::String("none".into()),
+                            OscType::Int(-1),
+                            OscType::Int(-1),
+                            OscType::Int(0),
+                            OscType::String("".into()),
+                        ],
+                    };
+                    let _ = live.send_to(app_port, &req.addr, reply).await;
+                    continue;
+                }
                 _ => {}
             }
             let Some(track_index) = int_at(0) else {

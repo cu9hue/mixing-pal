@@ -52,7 +52,14 @@ function focusParts(state: SetState): string[] {
   if (state.selectedDevice) {
     parts.push(`selected device ${state.selectedDevice.device} on ${trackLabel(state, state.selectedDevice.track)}`);
   }
-  if (state.selectedSlot) {
+  if (state.detailClip) {
+    const clip = state.detailClip;
+    const media = clip.isMidi ? "MIDI" : "audio";
+    const named = clip.name.trim() === "" ? "" : ` ${fence(clip.name)}`;
+    const where = clip.kind === "arrangement" ? `clip ${clip.index}` : `slot ${clip.index}`;
+    const view = clip.kind === "arrangement" ? "Arrangement" : "Session";
+    parts.push(`open ${view} ${media} ${where}${named} on ${trackLabel(state, clip.track)}`);
+  } else if (state.selectedSlot) {
     parts.push(`selected Session slot ${state.selectedSlot.scene} on ${trackLabel(state, state.selectedSlot.track)}`);
   }
   return parts;
@@ -175,7 +182,9 @@ export function buildContext(
 
   lines.push("");
   lines.push(
-    "This is everything cached locally. For pan, exact fader values, or a " +
+    "This is everything cached locally. For the clip currently open in Clip " +
+      "View (Arrangement or Session, MIDI or audio, with Drum Rack pad names) " +
+      "use get_selected_clip; for pan, exact fader values, or a " +
       "track's full mixer state use get_track_detail; for which clips exist " +
       "and which tracks are MIDI use get_clips; for the notes in a clip " +
       "use get_clip_notes; for what devices are on each track use " +

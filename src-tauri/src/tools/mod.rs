@@ -129,7 +129,7 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_clip_notes",
-                "description": "MIDI notes in the source note_range of one session-view clip. start is absolute source beat time as shown in Live's clip editor; duration is in quarter-note beats. source_start_beats is the playback start marker, not necessarily zero. note_range covers the markers and enabled loop and can include inactive source notes; only notes inside loop_region repeat. When the song's current signature is known, use each note's clip_position in producer-facing instructions: one-based bar.beat.sixteenth as Live displays it, the beat digit counting the signature's denominator unit, computed from the song signature (bar_positions_assume_current_signature). A +/- beats remainder is how far the note sits off the sixteenth grid: microtiming, a triplet, or swing, not a rounding error. duration_notation names a duration that is a plain note value. The result also gives source_length_beats and loop_region, with readable start_position/end_position when possible. A note with mute true does not sound and must be excluded from rhythm or harmony claims. A note with probability below 1 plays on only that share of passes. source_length_beats is Live's clip length, which is the loop length when looping is true. It is not a finite playback span: a looping clip's source notes repeat while the clip is launched. note is Ableton Live's displayed pitch label and is authoritative: octave labels vary between applications, so do not derive a different octave from pitch. Queried from Live at call time. A dense clip is fetched in pieces; if a piece cannot be read the result says so. Clip slot indices come from get_clips, which also says whether the track is MIDI; an audio clip has no notes to read. Source notes and loop state are checked before and after the read; clip_changed means discard and retry after the clip is stable. Output is paged at 1024 source notes. If next_note_offset is present, call again with that note_offset. Keep the clip unchanged between calls; source read errors remain separate from output paging. pre_midi_effects lists the top-level MIDI effects that are on, such as Scale, Chord or Arpeggiator, ahead of the track's instrument: they change the notes before they sound, so these are the notes the clip sends, not what plays. MIDI effects inside a Rack are not checked; open the Rack with get_rack_contents. pre_midi_effects_unread means the chain could not be read to check.",
+                "description": "MIDI notes in the source note_range of one session-view clip. start is absolute source beat time as shown in Live's clip editor; duration is in quarter-note beats. source_start_beats is the playback start marker, not necessarily zero. note_range covers the markers and enabled loop and can include inactive source notes; only notes inside loop_region repeat. When the song's current signature is known, use each note's clip_position in producer-facing instructions: one-based bar.beat.sixteenth as Live displays it, the beat digit counting the signature's denominator unit, computed from the song signature (bar_positions_assume_current_signature). A +/- beats remainder is how far the note sits off the sixteenth grid: microtiming, a triplet, or swing, not a rounding error. duration_notation names a duration that is a plain note value. The result also gives source_length_beats and loop_region, with readable start_position/end_position when possible. A note with mute true does not sound and must be excluded from rhythm or harmony claims. A note with probability below 1 plays on only that share of passes. source_length_beats is Live's clip length, which is the loop length when looping is true. It is not a finite playback span: a looping clip's source notes repeat while the clip is launched. note is Ableton Live's displayed pitch label and is authoritative: octave labels vary between applications, so do not derive a different octave from pitch. When the track's instrument is a Drum Rack, each note carries its Drum Rack pad name (and sample when exposed), drum_pattern groups the sounding hits by pad with positions and velocities, and unused_pads lists other loaded pads in the kit. Queried from Live at call time. A dense clip is fetched in pieces; if a piece cannot be read the result says so. Clip slot indices come from get_clips, which also says whether the track is MIDI; an audio clip has no notes to read. Source notes and loop state are checked before and after the read; clip_changed means discard and retry after the clip is stable. Output is paged at 1024 source notes. If next_note_offset is present, call again with that note_offset. Keep the clip unchanged between calls; source read errors remain separate from output paging. pre_midi_effects lists the top-level MIDI effects that are on, such as Scale, Chord or Arpeggiator, ahead of the track's instrument: they change the notes before they sound, so these are the notes the clip sends, not what plays. MIDI effects inside a Rack are not checked; open the Rack with get_rack_contents. pre_midi_effects_unread means the chain could not be read to check.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -177,7 +177,7 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_arrangement_notes",
-                "description": "The MIDI notes of one arrangement-view clip. view says which list notes is. With view played, notes lists what sounds, in song order: a source note appears once per loop pass, with timeline_position where it sounds in the song, clip_position where it lives in the clip, and pass, the loop pass it belongs to. When the clip loops, loop says so in words, such as \"a 1-bar loop of 4 notes played 2 times, bars 2-3\": say that when you describe the part. count is how many notes sound; source_notes is how many the clip holds, the number the producer sees in the clip editor. Describe the part by what plays: a 1-bar loop of four notes stretched over two bars is eight notes, four in each bar. Edits happen in the clip: deleting or moving a source note changes every pass. Give edit instructions by clip_position, and use timeline_position to say where a note sounds. To change one pass only, the producer must first consolidate or split the clip; say so. Muted source notes do not sound and must be excluded from rhythm or harmony claims; they are listed once under muted_notes. Supply start_beats and end_beats, song beats as in get_arrangement, to list only the notes that start sounding inside that range; a note held into the range from before it is not listed. When more than 256 notes would be listed, the clip is muted, or its notes cannot be placed, view is source and view_reason says why; a partial read or a note_offset above 0 also returns the source view, and a partial read leaves out source_notes. notes then lists each source note once: start is absolute source beat time as shown in Live's clip editor, and timeline_position is where the note first sounds in the song. Playback starts at the start marker and wraps from the loop end to the loop start, so a note before the marker can first sound on the second pass; a note with no timeline_position never sounds in this placement. A note with mute true does not sound. A looping clip repeats every repeats_every_beats (repeats_every_bars) until length_beats ends: loop_passes counts the passes through the loop in this placement, and loop_pass_starts gives where each pass begins in the song. Never call the portion after one loop silent. duration is in quarter-note beats. source_start_beats is the playback start marker. note_range covers the markers and enabled loop and can include inactive source notes; only notes inside loop_region repeat. When the current signature is known, use clip_position (source) or timeline_position (song) in producer-facing instructions: one-based bar.beat.sixteenth as Live displays it, the beat digit counting the signature's denominator unit. A +/- beats remainder is how far the note sits off the sixteenth grid: microtiming, a triplet, or swing, not a rounding error. duration_notation names a duration that is a plain note value. note is Ableton Live's displayed pitch label and is authoritative: octave labels vary between applications, so do not derive a different octave from pitch. A note with probability below 1 plays on only that share of passes; one at 0 never plays and is not listed as sounding. Queried from Live at call time and fetched in pages. The result includes start_beats and length_beats, which are beats, never bar counts; when the current signature is known it also includes start_position, one-based bar.beat.sixteenth, end_position, the first position after the clip, and length_bars. loop_region and note_range are in the clip's own source time, like clip_position, not song time. The index comes from get_arrangement and is that clip's position on the track's timeline - it is NOT a session slot index, and get_clip_notes will not accept it. The read is bracketed by an identity check: if the clip at that index changed while it was being read, which happens when a clip is added earlier in the timeline, the notes are refused rather than returned under the wrong clip's name. If its notes change during the read, the result is missing with clip_changed: read again once the clip is stable. An audio clip returns missing_reason not_midi_clip. In the source view, output is paged at 1024 source notes. If next_note_offset is present, call again with that note_offset. Keep the clip unchanged between calls; source read errors remain separate from output paging. pre_midi_effects lists the top-level MIDI effects that are on, such as Scale, Chord or Arpeggiator, ahead of the track's instrument: they change the notes before they sound, so these are the notes the clip sends, before those effects. MIDI effects inside a Rack are not checked; open the Rack with get_rack_contents. pre_midi_effects_unread means the chain could not be read to check.",
+                "description": "The MIDI notes of one arrangement-view clip. view says which list notes is. With view played, notes lists what sounds, in song order: a source note appears once per loop pass, with timeline_position where it sounds in the song, clip_position where it lives in the clip, and pass, the loop pass it belongs to. When the clip loops, loop says so in words, such as \"a 1-bar loop of 4 notes played 2 times, bars 2-3\": say that when you describe the part. count is how many notes sound; source_notes is how many the clip holds, the number the producer sees in the clip editor. Describe the part by what plays: a 1-bar loop of four notes stretched over two bars is eight notes, four in each bar. Edits happen in the clip: deleting or moving a source note changes every pass. Give edit instructions by clip_position, and use timeline_position to say where a note sounds. To change one pass only, the producer must first consolidate or split the clip; say so. Muted source notes do not sound and must be excluded from rhythm or harmony claims; they are listed once under muted_notes. Supply start_beats and end_beats, song beats as in get_arrangement, to list only the notes that start sounding inside that range; a note held into the range from before it is not listed. When more than 256 notes would be listed, the clip is muted, or its notes cannot be placed, view is source and view_reason says why; a partial read or a note_offset above 0 also returns the source view, and a partial read leaves out source_notes. notes then lists each source note once: start is absolute source beat time as shown in Live's clip editor, and timeline_position is where the note first sounds in the song. Playback starts at the start marker and wraps from the loop end to the loop start, so a note before the marker can first sound on the second pass; a note with no timeline_position never sounds in this placement. A note with mute true does not sound. A looping clip repeats every repeats_every_beats (repeats_every_bars) until length_beats ends: loop_passes counts the passes through the loop in this placement, and loop_pass_starts gives where each pass begins in the song. Never call the portion after one loop silent. duration is in quarter-note beats. source_start_beats is the playback start marker. note_range covers the markers and enabled loop and can include inactive source notes; only notes inside loop_region repeat. When the current signature is known, use clip_position (source) or timeline_position (song) in producer-facing instructions: one-based bar.beat.sixteenth as Live displays it, the beat digit counting the signature's denominator unit. A +/- beats remainder is how far the note sits off the sixteenth grid: microtiming, a triplet, or swing, not a rounding error. duration_notation names a duration that is a plain note value. note is Ableton Live's displayed pitch label and is authoritative: octave labels vary between applications, so do not derive a different octave from pitch. When the track's instrument is a Drum Rack, each note carries its Drum Rack pad name (and sample when exposed), drum_pattern groups the sounding hits by pad with positions and velocities, and unused_pads lists other loaded pads in the kit. A note with probability below 1 plays on only that share of passes; one at 0 never plays and is not listed as sounding. Queried from Live at call time and fetched in pages. The result includes start_beats and length_beats, which are beats, never bar counts; when the current signature is known it also includes start_position, one-based bar.beat.sixteenth, end_position, the first position after the clip, and length_bars. loop_region and note_range are in the clip's own source time, like clip_position, not song time. The index comes from get_arrangement and is that clip's position on the track's timeline - it is NOT a session slot index, and get_clip_notes will not accept it. The read is bracketed by an identity check: if the clip at that index changed while it was being read, which happens when a clip is added earlier in the timeline, the notes are refused rather than returned under the wrong clip's name. If its notes change during the read, the result is missing with clip_changed: read again once the clip is stable. An audio clip returns missing_reason not_midi_clip. In the source view, output is paged at 1024 source notes. If next_note_offset is present, call again with that note_offset. Keep the clip unchanged between calls; source read errors remain separate from output paging. pre_midi_effects lists the top-level MIDI effects that are on, such as Scale, Chord or Arpeggiator, ahead of the track's instrument: they change the notes before they sound, so these are the notes the clip sends, before those effects. MIDI effects inside a Rack are not checked; open the Rack with get_rack_contents. pre_midi_effects_unread means the chain could not be read to check.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -280,6 +280,23 @@ fn declared_tools() -> serde_json::Value {
                         "profile": { "type": "boolean", "description": "true adds level and brightness across the region, per beat or per half second, in longer steps on a long region. Leave it out unless the question is how the sample changes over time." }
                     },
                     "required": ["track"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_selected_clip",
+                "description": "Reads the clip currently open in Live's Clip View in one call — whether it is in Arrangement or Session, MIDI or audio. Use this first whenever the producer refers to this clip, my groove, my pattern, or what is selected. For a MIDI clip, returns the same notes, timing, loop summary, pre_midi_effects, and (on a Drum Rack track) pad names, drum_pattern, and unused_pads as get_arrangement_notes or get_clip_notes, plus a selected_clip header with kind, track, track_name, index/slot, and name. For an audio clip, returns its get_sample settings and analysis. Returns missing_reason no_clip_open if no clip is open in Clip View; then use get_arrangement and get_clips to locate clips.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "note_offset": {"type":"integer","minimum":0,"description":"Optional offset for continuing a capped MIDI note output."},
+                        "start_beats": {"type":"number","minimum":0,"description":"Optional inclusive song beat start when the open clip is an Arrangement MIDI clip."},
+                        "end_beats": {"type":"number","exclusiveMinimum":0,"description":"Optional exclusive song beat end when the open clip is an Arrangement MIDI clip."},
+                        "profile": {"type":"boolean","description":"Optional: when the open clip is audio, true adds level and brightness across the region."}
+                    },
+                    "required": []
                 }
             }
         }
@@ -993,12 +1010,255 @@ fn add_sections(payload: &mut serde_json::Value, locators: &[(String, f64)]) {
     }
 }
 
-/// MIDI effects ahead of the track's first instrument change the notes a clip
-/// sends before they sound. `None` when the chain did not answer.
-async fn midi_effects_before_instrument(query: Arc<LiveQuery>, track: i32) -> Option<Vec<String>> {
-    let map = device_chains::get_device_chains_range(query, track, track + 1, 0, 256, device_chains::QUERY_TIMEOUT).await;
-    let chain = map.tracks.into_iter().next()?;
-    Some(effects_before_instrument(chain.devices, chain.kinds))
+/// A Drum Rack pad resolved for one MIDI pitch, used to label clip notes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DrumPad {
+    /// Fenced pad name (as `rack_contents` produces it).
+    name: String,
+    /// Fenced sample file name when Live exposes one.
+    sample_name: Option<String>,
+    muted: bool,
+    soloed: bool,
+}
+
+/// Top-level MIDI effects ahead of the track's instrument, plus Drum Rack pad
+/// labels when the instrument is (or wraps) a Drum Rack.
+struct TrackInstrumentContext {
+    pre_midi_effects: Option<Vec<String>>,
+    drum_pads: std::collections::BTreeMap<i32, DrumPad>,
+}
+
+fn collect_drum_pads(chains: &[rack_contents::RackChain]) -> std::collections::BTreeMap<i32, DrumPad> {
+    let mut pads: std::collections::BTreeMap<i32, DrumPad> = std::collections::BTreeMap::new();
+    for chain in chains {
+        let Some(pitch) = chain.note else { continue };
+        pads.entry(pitch)
+            .and_modify(|existing| {
+                if existing.name != chain.name {
+                    let a = existing.name.trim_matches(['«', '»']);
+                    let b = chain.name.trim_matches(['«', '»']);
+                    if !a.split(" + ").any(|part| part == b) {
+                        existing.name = fence::fence(&format!("{a} + {b}"));
+                    }
+                }
+                if existing.sample_name.is_none() {
+                    existing.sample_name = chain.sample_name.clone();
+                }
+                // A multi-layer pad is only effectively muted if every layer is muted.
+                existing.muted &= chain.muted;
+                existing.soloed |= chain.soloed;
+            })
+            .or_insert_with(|| DrumPad {
+                name: chain.name.clone(),
+                sample_name: chain.sample_name.clone(),
+                muted: chain.muted,
+                soloed: chain.soloed,
+            });
+    }
+    pads
+}
+
+/// Reads the track's device chain in parallel with clip notes: extracts active
+/// MIDI effects ahead of the instrument, and if the instrument is a Rack,
+/// fetches Drum Rack pad labels (checking one level into an Instrument Rack).
+async fn track_instrument_context(query: Arc<LiveQuery>, track: i32) -> TrackInstrumentContext {
+    let map = device_chains::get_device_chains_range(
+        query.clone(),
+        track,
+        track + 1,
+        0,
+        256,
+        device_chains::QUERY_TIMEOUT,
+    )
+    .await;
+    let Some(chain) = map.tracks.into_iter().next() else {
+        return TrackInstrumentContext {
+            pre_midi_effects: None,
+            drum_pads: std::collections::BTreeMap::new(),
+        };
+    };
+    let rack_instrument_index = chain
+        .kinds
+        .iter()
+        .zip(&chain.racks)
+        .enumerate()
+        .find(|(_, ((kind, active), is_rack))| {
+            *kind == device_chains::INSTRUMENT && *active && **is_rack
+        })
+        .map(|(i, _)| i);
+    let pre_midi_effects = Some(effects_before_instrument(chain.devices, chain.kinds));
+    let mut drum_pads = std::collections::BTreeMap::new();
+    if let Some(inst_idx) = rack_instrument_index {
+        let top_path = DevicePath::parse(Some(&json!([inst_idx])));
+        if let Some(top_path) = top_path {
+            if let Ok(top) = rack_contents::get_rack_contents(
+                &query,
+                track,
+                &top_path,
+                0,
+                0,
+                rack_contents::QUERY_TIMEOUT,
+            )
+            .await
+            {
+                drum_pads = collect_drum_pads(&top.chains);
+                // If an Instrument Rack wraps a Drum Rack, descend one level.
+                if drum_pads.is_empty() && top.is_rack == Some(true) {
+                    for c in top.chains.iter().take(8) {
+                        let Some(dev_idx) = c.devices.iter().position(|d| {
+                            d.contains(device_chains::RACK_SUFFIX) && d.contains("[instrument]") && !d.contains("[off]")
+                        }) else {
+                            continue;
+                        };
+                        let Some(nested_path) = DevicePath::parse(Some(&json!([inst_idx, c.index, dev_idx]))) else {
+                            continue;
+                        };
+                        if let Ok(nested) = rack_contents::get_rack_contents(
+                            &query,
+                            track,
+                            &nested_path,
+                            0,
+                            0,
+                            rack_contents::QUERY_TIMEOUT,
+                        )
+                        .await
+                        {
+                            let found = collect_drum_pads(&nested.chains);
+                            if !found.is_empty() {
+                                drum_pads = found;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    TrackInstrumentContext {
+        pre_midi_effects,
+        drum_pads,
+    }
+}
+
+fn annotate_note_array_with_pads(
+    items: &mut [serde_json::Value],
+    pads: &std::collections::BTreeMap<i32, DrumPad>,
+) {
+    for item in items {
+        let Some(object) = item.as_object_mut() else { continue };
+        let Some(pitch) = object.get("pitch").and_then(|v| v.as_i64()).and_then(|p| i32::try_from(p).ok()) else {
+            continue;
+        };
+        let Some(pad) = pads.get(&pitch) else { continue };
+        object.insert("pad".into(), json!(pad.name));
+        if let Some(sample) = &pad.sample_name {
+            if sample != &pad.name {
+                object.insert("sample".into(), json!(sample));
+            }
+        }
+        if pad.muted {
+            object.insert("pad_muted".into(), json!(true));
+        }
+        if pad.soloed {
+            object.insert("pad_soloed".into(), json!(true));
+        }
+    }
+}
+
+/// Attaches Drum Rack pad names to every note and appends a scannable
+/// `drum_pattern` (hits grouped by voice with velocities) plus `unused_pads`.
+fn add_drum_pad_context(
+    payload: &mut serde_json::Value,
+    pads: &std::collections::BTreeMap<i32, DrumPad>,
+) {
+    if pads.is_empty() {
+        return;
+    }
+    if let Some(notes) = payload.get_mut("notes").and_then(|v| v.as_array_mut()) {
+        annotate_note_array_with_pads(notes, pads);
+    }
+    if let Some(muted) = payload.get_mut("muted_notes").and_then(|v| v.as_array_mut()) {
+        annotate_note_array_with_pads(muted, pads);
+    }
+    let Some(notes) = payload.get("notes").and_then(|v| v.as_array()) else {
+        return;
+    };
+    if notes.len() > MAX_UNROLLED_NOTES {
+        return;
+    }
+    let mut grouped: std::collections::BTreeMap<i32, (String, Vec<String>, i64, i64)> =
+        std::collections::BTreeMap::new();
+    for item in notes {
+        if item.get("mute").and_then(|v| v.as_bool()) == Some(true) {
+            continue;
+        }
+        let Some(pitch) = item.get("pitch").and_then(|v| v.as_i64()).and_then(|p| i32::try_from(p).ok()) else {
+            continue;
+        };
+        let note_label = item
+            .get("note")
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| clip_notes::ableton_note_name(pitch));
+        let pos = item
+            .get("timeline_position")
+            .or_else(|| item.get("clip_position"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+            .or_else(|| item.get("start").and_then(|v| v.as_f64()).map(|b| format!("{b}b")))
+            .unwrap_or_default();
+        let vel = item.get("velocity").and_then(|v| v.as_f64()).map(|v| v.round() as i64).unwrap_or(0);
+        let prob = item.get("probability").and_then(|v| v.as_f64());
+        let hit = match prob {
+            Some(p) if p < 1.0 => format!("{pos} (v{vel}, p={p:.2})"),
+            _ => format!("{pos} (v{vel})"),
+        };
+        grouped
+            .entry(pitch)
+            .and_modify(|(_, hits, min_v, max_v)| {
+                hits.push(hit.clone());
+                *min_v = (*min_v).min(vel);
+                *max_v = (*max_v).max(vel);
+            })
+            .or_insert_with(|| (note_label, vec![hit], vel, vel));
+    }
+    let pattern: Vec<serde_json::Value> = grouped
+        .iter()
+        .map(|(pitch, (note_label, hits, min_v, max_v))| {
+            let mut row = json!({
+                "note": note_label,
+                "pitch": pitch,
+                "hits": hits,
+                "velocities": { "min": min_v, "max": max_v },
+            });
+            if let Some(pad) = pads.get(pitch) {
+                row["pad"] = json!(pad.name);
+                if let Some(sample) = &pad.sample_name {
+                    if sample != &pad.name {
+                        row["sample"] = json!(sample);
+                    }
+                }
+                if pad.muted {
+                    row["pad_muted"] = json!(true);
+                }
+                if pad.soloed {
+                    row["pad_soloed"] = json!(true);
+                }
+            }
+            row
+        })
+        .collect();
+    payload["drum_pattern"] = json!(pattern);
+
+    let unused: Vec<String> = pads
+        .iter()
+        .filter(|(pitch, _)| !grouped.contains_key(pitch))
+        .take(32)
+        .map(|(pitch, pad)| format!("{} ({})", pad.name, clip_notes::ableton_note_name(*pitch)))
+        .collect();
+    if !unused.is_empty() {
+        payload["unused_pads"] = json!(unused);
+    }
 }
 
 /// Top-level MIDI effects that are on, ahead of the first instrument. A
@@ -1380,6 +1640,228 @@ fn without_nulls(args: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+async fn run_clip_notes(
+    ctx: &ToolContext,
+    query: Arc<LiveQuery>,
+    track: i64,
+    clip: i64,
+    note_offset: usize,
+) -> ToolResult {
+    // Bracket the fetch with an identity sample. A paged read can
+    // span several seconds, and merging two clips' notes into one
+    // answer is the failure this catches.
+    let before = track_identity(&ctx.coalescer, track);
+    // The chain/rack read sits inside the bracket too, or a moved track
+    // would put its neighbour's MIDI effects or drum pads under these notes.
+    let (outcome, inst) = tokio::join!(
+        clip_notes::get_clip_notes(
+            query.clone(),
+            track as i32,
+            clip as i32,
+            clip_notes::QUERY_TIMEOUT,
+        ),
+        track_instrument_context(query, track as i32),
+    );
+    if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
+        return ToolResult::missing("topology_changed");
+    }
+
+    match outcome {
+        Ok(mut notes) => {
+            if matches!(notes.missing_reason.as_deref(), Some("not_midi_clip" | "empty_slot" | "clip_changed")) {
+                return ToolResult::missing(notes.missing_reason.as_deref().unwrap());
+            }
+            let signature = time_signature(&ctx.coalescer);
+            let source_complete = notes.missing_reason.is_none();
+            if note_offset > 0 && !source_complete {
+                return ToolResult::missing(&format!("cannot_continue_partial_note_read: {}", notes.missing_reason.as_deref().unwrap()));
+            }
+            let total_read = notes.notes.len();
+            notes.notes.drain(..note_offset.min(total_read));
+            let next_note_offset = (source_complete && total_read.saturating_sub(note_offset) > MAX_NOTES_FOR_MODEL)
+                .then_some(note_offset + MAX_NOTES_FOR_MODEL);
+            let trimmed = trim_notes_for_model(&mut notes.notes);
+            let mut payload = json!({
+                "note_offset": note_offset,
+                "next_note_offset": next_note_offset,
+                "notes": notes_payload(&notes.notes, signature, None),
+                "count": notes.notes.len(),
+                "source_length_beats": notes.length_beats,
+                "source_start_beats": notes.source_start_beats,
+                "note_range": notes.note_range.as_ref().map(|range| loop_region_payload(range.start_beats, range.end_beats, signature)),
+                "looping": notes.loop_state_known.then_some(notes.loop_region.is_some()),
+                "loop_region": notes.loop_region.map(|region| {
+                    loop_region_payload(region.start_beats, region.end_beats, signature)
+                }),
+                "loop_state_known": notes.loop_state_known,
+            });
+            if let Some((numerator, denominator)) = signature {
+                payload["time_signature"] =
+                    json!({ "numerator": numerator, "denominator": denominator });
+                payload["bar_positions_assume_current_signature"] = json!(true);
+            }
+            add_pre_midi_effects(&mut payload, inst.pre_midi_effects);
+            add_drum_pad_context(&mut payload, &inst.drum_pads);
+            ToolResult::live(payload, joined_reason(notes.missing_reason, trimmed))
+        }
+        Err(QueryError::NoReply) => ToolResult::missing("no_reply"),
+        Err(QueryError::Busy) => ToolResult::missing("busy"),
+        Err(QueryError::Transport(e)) => {
+            ToolResult::missing(&format!("transport_error: {e}"))
+        }
+    }
+}
+
+async fn run_arrangement_notes(
+    ctx: &ToolContext,
+    query: Arc<LiveQuery>,
+    track: i64,
+    index: i64,
+    note_offset: usize,
+    range: Option<(f64, f64)>,
+) -> ToolResult {
+    // Both halves of the standard bracket, exactly as get_clip_notes
+    // and get_rack_contents do it. get_arrangement_notes brackets
+    // the CLIP; this one catches the TRACK moving underneath it.
+    let before = track_identity(&ctx.coalescer, track);
+    let (outcome, inst) = tokio::join!(
+        arrangement::get_arrangement_notes(
+            query.clone(),
+            track as i32,
+            index as i32,
+            arrangement::QUERY_TIMEOUT,
+        ),
+        track_instrument_context(query, track as i32),
+    );
+    if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
+        return ToolResult::missing("topology_changed");
+    }
+
+    match outcome {
+        Ok(result) => {
+            // An emptied read is not an empty clip: say what happened.
+            if result.notes.missing_reason.as_deref() == Some("clip_changed") {
+                return ToolResult::missing("clip_changed");
+            }
+            if note_offset > 0 && result.notes.missing_reason.is_some() {
+                return ToolResult::missing(&format!("cannot_continue_partial_note_read: {}", result.notes.missing_reason.as_deref().unwrap()));
+            }
+            let missing_reason = result.notes.missing_reason.clone();
+            let (mut payload, trimmed) = arrangement_notes_payload(result, time_signature(&ctx.coalescer), note_offset, range);
+            add_pre_midi_effects(&mut payload, inst.pre_midi_effects);
+            add_drum_pad_context(&mut payload, &inst.drum_pads);
+            ToolResult::live(payload, joined_reason(missing_reason, trimmed))
+        }
+        Err(arrangement::ArrangementNotesError::NotMidi) => {
+            ToolResult::missing("not_midi_clip")
+        }
+        Err(arrangement::ArrangementNotesError::IdentityChanged) => {
+            ToolResult::missing("arrangement_clip_identity_changed")
+        }
+        Err(arrangement::ArrangementNotesError::Query(QueryError::NoReply)) => {
+            ToolResult::missing("no_reply")
+        }
+        Err(arrangement::ArrangementNotesError::Query(QueryError::Busy)) => {
+            ToolResult::missing("busy")
+        }
+        Err(arrangement::ArrangementNotesError::Query(QueryError::Transport(e))) => {
+            ToolResult::missing(&format!("transport_error: {e}"))
+        }
+    }
+}
+
+async fn run_sample(
+    ctx: &ToolContext,
+    query: Arc<LiveQuery>,
+    track: i64,
+    target: &sample::SampleTarget,
+    profile: bool,
+) -> ToolResult {
+    let before = track_identity(&ctx.coalescer, track);
+    let outcome = sample::get_sample(&query, track as i32, target, sample::QUERY_TIMEOUT).await;
+    let profile = match (&outcome, profile) {
+        (Ok(read), true) => sample::plan_profile(&query, track as i32, target, read).await,
+        _ => sample::Profile::Off,
+    };
+    if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
+        return ToolResult::missing("topology_changed");
+    }
+    match outcome {
+        Ok(read) => {
+            let (mut payload, missing) = sample::sample_payload(&read, target.kind(), time_signature(&ctx.coalescer));
+            if let Some((analysis, channels)) = sample::analysis_block(&read, &profile).await {
+                payload["analysis"] = analysis;
+                if let Some(c) = channels {
+                    payload["channels"] = json!(c);
+                }
+            }
+            ToolResult::live(payload, missing.map(str::to_owned))
+        }
+        Err(sample::SampleError::Refused(reason)) => ToolResult::missing(reason),
+        Err(sample::SampleError::Malformed) => ToolResult::missing("malformed_reply"),
+        Err(sample::SampleError::Query(QueryError::NoReply)) => ToolResult::missing(
+            "no_reply: the track may not exist, the connector may need updating, or Live did not answer",
+        ),
+        Err(sample::SampleError::Query(QueryError::Busy)) => ToolResult::missing("busy"),
+        Err(sample::SampleError::Query(QueryError::Transport(e))) => {
+            ToolResult::missing(&format!("transport_error: {e}"))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DetailClipKind {
+    Arrangement,
+    Session,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DetailClipReply {
+    kind: DetailClipKind,
+    track: i64,
+    index: i64,
+    is_midi: bool,
+    name: String,
+}
+
+/// Decodes `/live/mixingpal/get/detail_clip`: `(kind, track, index, is_midi, name)`.
+/// `Ok(None)` means no clip is open; `Err(())` means a malformed reply.
+fn decode_detail_clip(reply: &[rosc::OscType]) -> Result<Option<DetailClipReply>, ()> {
+    let [rosc::OscType::String(kind), track, index, is_midi, rosc::OscType::String(name)] = reply else {
+        return Err(());
+    };
+    let as_int = |v: &rosc::OscType| match v {
+        rosc::OscType::Int(i) => Some(i64::from(*i)),
+        _ => None,
+    };
+    let is_midi = match is_midi {
+        rosc::OscType::Bool(b) => *b,
+        rosc::OscType::Int(i) => *i != 0,
+        _ => return Err(()),
+    };
+    let (Some(track), Some(index)) = (as_int(track), as_int(index)) else {
+        return Err(());
+    };
+    match kind.as_str() {
+        "none" => Ok(None),
+        "arrangement" if track >= 0 && index >= 0 => Ok(Some(DetailClipReply {
+            kind: DetailClipKind::Arrangement,
+            track,
+            index,
+            is_midi,
+            name: name.clone(),
+        })),
+        "session" if track >= 0 && index >= 0 => Ok(Some(DetailClipReply {
+            kind: DetailClipKind::Session,
+            track,
+            index,
+            is_midi,
+            name: name.clone(),
+        })),
+        _ => Err(()),
+    }
+}
+
 pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) -> ToolResult {
     let args = &without_nulls(args);
     match name {
@@ -1417,10 +1899,6 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
             if known_track_is_out_of_range(&ctx.coalescer, track) {
                 return ToolResult::missing("track_out_of_range");
             }
-            // Clone the Arc out and DROP the guard before awaiting -- a
-            // std::sync::Mutex guard is !Send and holding one across an
-            // .await would not compile, which is exactly why this codebase
-            // uses one.
             let query = match ctx.query.lock() {
                 Ok(q) => q.clone(),
                 Err(_) => return ToolResult::missing("mirror_unavailable"),
@@ -1428,69 +1906,7 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
             let Some(query) = query else {
                 return ToolResult::missing("not_connected");
             };
-
-            // Bracket the fetch with an identity sample. A paged read can
-            // span several seconds, and merging two clips' notes into one
-            // answer is the failure this catches.
-            let before = track_identity(&ctx.coalescer, track);
-            // The chain read sits inside the bracket too, or a moved track
-            // would put its neighbour's MIDI effects under these notes.
-            let (outcome, pre_effects) = tokio::join!(
-                clip_notes::get_clip_notes(
-                    query.clone(),
-                    track as i32,
-                    clip as i32,
-                    clip_notes::QUERY_TIMEOUT,
-                ),
-                midi_effects_before_instrument(query, track as i32),
-            );
-            if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
-                return ToolResult::missing("topology_changed");
-            }
-
-            match outcome {
-                Ok(mut notes) => {
-                    if matches!(notes.missing_reason.as_deref(), Some("not_midi_clip" | "empty_slot" | "clip_changed")) {
-                        return ToolResult::missing(notes.missing_reason.as_deref().unwrap());
-                    }
-                    let signature = time_signature(&ctx.coalescer);
-                    let source_complete = notes.missing_reason.is_none();
-                    if note_offset > 0 && !source_complete {
-                        return ToolResult::missing(&format!("cannot_continue_partial_note_read: {}", notes.missing_reason.as_deref().unwrap()));
-                    }
-                    let total_read = notes.notes.len();
-                    notes.notes.drain(..note_offset.min(total_read));
-                    let next_note_offset = (source_complete && total_read.saturating_sub(note_offset) > MAX_NOTES_FOR_MODEL)
-                        .then_some(note_offset + MAX_NOTES_FOR_MODEL);
-                    let trimmed = trim_notes_for_model(&mut notes.notes);
-                    let mut payload = json!({
-                        "note_offset": note_offset,
-                        "next_note_offset": next_note_offset,
-                        "notes": notes_payload(&notes.notes, signature, None),
-                        "count": notes.notes.len(),
-                        "source_length_beats": notes.length_beats,
-                        "source_start_beats": notes.source_start_beats,
-                        "note_range": notes.note_range.as_ref().map(|range| loop_region_payload(range.start_beats, range.end_beats, signature)),
-                        "looping": notes.loop_state_known.then_some(notes.loop_region.is_some()),
-                        "loop_region": notes.loop_region.map(|region| {
-                            loop_region_payload(region.start_beats, region.end_beats, signature)
-                        }),
-                        "loop_state_known": notes.loop_state_known,
-                    });
-                    if let Some((numerator, denominator)) = signature {
-                        payload["time_signature"] =
-                            json!({ "numerator": numerator, "denominator": denominator });
-                        payload["bar_positions_assume_current_signature"] = json!(true);
-                    }
-                    add_pre_midi_effects(&mut payload, pre_effects);
-                    ToolResult::live(payload, joined_reason(notes.missing_reason, trimmed))
-                }
-                Err(QueryError::NoReply) => ToolResult::missing("no_reply"),
-                Err(QueryError::Busy) => ToolResult::missing("busy"),
-                Err(QueryError::Transport(e)) => {
-                    ToolResult::missing(&format!("transport_error: {e}"))
-                }
-            }
+            run_clip_notes(ctx, query, track, clip, note_offset).await
         }
         "get_clips" => {
             let track = match args.get("track") {
@@ -1669,60 +2085,7 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
             let Some(query) = query else {
                 return ToolResult::missing("not_connected");
             };
-
-            // Both halves of the standard bracket, exactly as get_clip_notes
-            // and get_rack_contents do it. get_arrangement_notes brackets
-            // the CLIP; this one catches the TRACK moving underneath it.
-            // The clip check does not subsume it: delete a track before
-            // track 5 while this read is in flight, and if the clip now at
-            // (5, 2) shares its (name, start, length) -- plausible on
-            // duplicated parallel tracks, and more so now that unnamed clips
-            // are the normal case -- the clip bracket passes and another
-            // track's notes come back under this track's name.
-            let before = track_identity(&ctx.coalescer, track);
-            let (outcome, pre_effects) = tokio::join!(
-                arrangement::get_arrangement_notes(
-                    query.clone(),
-                    track as i32,
-                    index as i32,
-                    arrangement::QUERY_TIMEOUT,
-                ),
-                midi_effects_before_instrument(query, track as i32),
-            );
-            if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
-                return ToolResult::missing("topology_changed");
-            }
-
-            match outcome {
-                Ok(result) => {
-                    // An emptied read is not an empty clip: say what happened.
-                    if result.notes.missing_reason.as_deref() == Some("clip_changed") {
-                        return ToolResult::missing("clip_changed");
-                    }
-                    if note_offset > 0 && result.notes.missing_reason.is_some() {
-                        return ToolResult::missing(&format!("cannot_continue_partial_note_read: {}", result.notes.missing_reason.as_deref().unwrap()));
-                    }
-                    let missing_reason = result.notes.missing_reason.clone();
-                    let (mut payload, trimmed) = arrangement_notes_payload(result, time_signature(&ctx.coalescer), note_offset, range);
-                    add_pre_midi_effects(&mut payload, pre_effects);
-                    ToolResult::live(payload, joined_reason(missing_reason, trimmed))
-                }
-                Err(arrangement::ArrangementNotesError::NotMidi) => {
-                    ToolResult::missing("not_midi_clip")
-                }
-                Err(arrangement::ArrangementNotesError::IdentityChanged) => {
-                    ToolResult::missing("arrangement_clip_identity_changed")
-                }
-                Err(arrangement::ArrangementNotesError::Query(QueryError::NoReply)) => {
-                    ToolResult::missing("no_reply")
-                }
-                Err(arrangement::ArrangementNotesError::Query(QueryError::Busy)) => {
-                    ToolResult::missing("busy")
-                }
-                Err(arrangement::ArrangementNotesError::Query(QueryError::Transport(e))) => {
-                    ToolResult::missing(&format!("transport_error: {e}"))
-                }
-            }
+            run_arrangement_notes(ctx, query, track, index, note_offset, range).await
         }
         "get_device_chains" => {
             let track = match args.get("track") {
@@ -1964,36 +2327,89 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
             let Some(query) = query else {
                 return ToolResult::missing("not_connected");
             };
-            let before = track_identity(&ctx.coalescer, track);
-            let outcome = sample::get_sample(&query, track as i32, &target, sample::QUERY_TIMEOUT).await;
-            let profile = match (&outcome, profile) {
-                (Ok(read), true) => sample::plan_profile(&query, track as i32, &target, read).await,
-                _ => sample::Profile::Off,
+            run_sample(ctx, query, track, &target, profile).await
+        }
+        "get_selected_clip" => {
+            let Some(note_offset) = offset_arg(args, "note_offset") else {
+                return ToolResult::missing("bad_arguments");
             };
-            if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
-                return ToolResult::missing("topology_changed");
-            }
-            match outcome {
-                Ok(read) => {
-                    let (mut payload, missing) = sample::sample_payload(&read, target.kind(), time_signature(&ctx.coalescer));
-                    if let Some((analysis, channels)) = sample::analysis_block(&read, &profile).await {
-                        payload["analysis"] = analysis;
-                        if let Some(c) = channels {
-                            payload["channels"] = json!(c);
-                        }
-                    }
-                    ToolResult::live(payload, missing.map(str::to_owned))
-                }
-                Err(sample::SampleError::Refused(reason)) => ToolResult::missing(reason),
-                Err(sample::SampleError::Malformed) => ToolResult::missing("malformed_reply"),
-                Err(sample::SampleError::Query(QueryError::NoReply)) => ToolResult::missing(
-                    "no_reply: the track may not exist, the connector may need updating, or Live did not answer",
+            let Ok(range) = beat_range(args) else {
+                return ToolResult::missing("bad_arguments");
+            };
+            let profile = match args.get("profile") {
+                None => false,
+                Some(v) => match v.as_bool() {
+                    Some(b) => b,
+                    None => return ToolResult::missing("bad_arguments"),
+                },
+            };
+            let query = match ctx.query.lock() {
+                Ok(q) => q.clone(),
+                Err(_) => return ToolResult::missing("mirror_unavailable"),
+            };
+            let Some(query) = query else {
+                return ToolResult::missing("not_connected");
+            };
+            let reply = match query
+                .query("/live/mixingpal/get/detail_clip", vec![], clip_notes::QUERY_TIMEOUT)
+                .await
+            {
+                Ok(r) => r,
+                Err(QueryError::NoReply) => return ToolResult::missing(
+                    "no_reply: the connector may need updating or Live did not answer",
                 ),
-                Err(sample::SampleError::Query(QueryError::Busy)) => ToolResult::missing("busy"),
-                Err(sample::SampleError::Query(QueryError::Transport(e))) => {
-                    ToolResult::missing(&format!("transport_error: {e}"))
+                Err(QueryError::Busy) => return ToolResult::missing("busy"),
+                Err(QueryError::Transport(e)) => {
+                    return ToolResult::missing(&format!("transport_error: {e}"));
                 }
+            };
+            let clip = match decode_detail_clip(&reply) {
+                Ok(Some(c)) => c,
+                Ok(None) => return ToolResult::missing(
+                    "no_clip_open: no clip is currently open in Live's Clip View; use get_arrangement and get_clips to find clips",
+                ),
+                Err(()) => return ToolResult::missing("malformed_reply"),
+            };
+            let track_name = track_identity(&ctx.coalescer, clip.track)
+                .and_then(|v| v.as_str().map(fence::fence));
+            let mut result = match (&clip.kind, clip.is_midi) {
+                (DetailClipKind::Arrangement, true) => {
+                    run_arrangement_notes(ctx, query, clip.track, clip.index, note_offset, range).await
+                }
+                (DetailClipKind::Session, true) => {
+                    run_clip_notes(ctx, query, clip.track, clip.index, note_offset).await
+                }
+                (DetailClipKind::Arrangement, false) => {
+                    let target = sample::SampleTarget::Index(clip.index as i32);
+                    run_sample(ctx, query, clip.track, &target, profile).await
+                }
+                (DetailClipKind::Session, false) => {
+                    let target = sample::SampleTarget::Slot(clip.index as i32);
+                    run_sample(ctx, query, clip.track, &target, profile).await
+                }
+            };
+            if let Some(obj) = result.value.as_object_mut() {
+                let mut meta = json!({
+                    "kind": match clip.kind {
+                        DetailClipKind::Arrangement => "arrangement",
+                        DetailClipKind::Session => "session",
+                    },
+                    "track": clip.track,
+                    "is_midi": clip.is_midi,
+                });
+                match clip.kind {
+                    DetailClipKind::Arrangement => meta["index"] = json!(clip.index),
+                    DetailClipKind::Session => meta["slot"] = json!(clip.index),
+                }
+                if let Some(tn) = track_name {
+                    meta["track_name"] = json!(tn);
+                }
+                if !clip.name.trim().is_empty() {
+                    meta["name"] = json!(fence::fence(&clip.name));
+                }
+                obj.insert("selected_clip".into(), meta);
             }
+            result
         }
         _ => ToolResult::missing("unknown_tool"),
     }
@@ -3826,5 +4242,248 @@ midi_flag_unavailable_for_tracks: 7 (their clips are listed, but whether the tra
         // The same file, but its 6 beats now span two thirds of it.
         let r = warped_clip(|args| frames_reply(args, 132_300, 14_700.0)).await;
         assert_eq!(r["analysis"]["null_because"]["profile"], "clip_changed", "{r}");
+    }
+
+    fn drum_rack_mirror() -> Coalescer {
+        let mut c = Coalescer::new();
+        c.observe_delta(Delta {
+            addr: "/live/song/get/num_tracks".to_string(),
+            args: vec![json!(1)],
+        });
+        c.observe_delta(Delta {
+            addr: "/live/track/get/name".to_string(),
+            args: vec![json!(0), json!("Drum kit")],
+        });
+        c.observe_delta(Delta {
+            addr: "/live/song/get/signature_numerator".to_string(),
+            args: vec![json!(4)],
+        });
+        c.observe_delta(Delta {
+            addr: "/live/song/get/signature_denominator".to_string(),
+            args: vec![json!(4)],
+        });
+        c
+    }
+
+    fn fake_drum_rack_script(detail_clip: Vec<rosc::OscType>, nested: bool) -> Script {
+        let digest = "a".repeat(64);
+        Arc::new(move |addr, args| match addr {
+            "/live/mixingpal/get/detail_clip" => Some(detail_clip.clone()),
+            "/live/mixingpal/get/arrangement/identity" => Some(vec![
+                args[0].clone(),
+                args[1].clone(),
+                rosc::OscType::String("Hard Groove".into()),
+                rosc::OscType::Float(0.0),
+                rosc::OscType::Float(4.0),
+                rosc::OscType::Bool(false),
+                rosc::OscType::Bool(true),
+                rosc::OscType::Bool(true),
+                rosc::OscType::Float(0.0),
+                rosc::OscType::Float(4.0),
+            ]),
+            "/live/arrangement_clip/get/length" | "/live/clip/get/length" => Some(vec![
+                args[0].clone(),
+                args[1].clone(),
+                rosc::OscType::Float(4.0),
+            ]),
+            "/live/arrangement_clip/get/num_notes" | "/live/clip/get/num_notes" => Some(vec![
+                args[0].clone(),
+                args[1].clone(),
+                rosc::OscType::Int(4),
+                rosc::OscType::String(digest.clone()),
+                rosc::OscType::Float(4.0),
+                rosc::OscType::Bool(true),
+                rosc::OscType::Float(0.0),
+                rosc::OscType::Float(4.0),
+                rosc::OscType::Float(0.0),
+                rosc::OscType::Float(4.0),
+            ]),
+            "/live/arrangement_clip/get/notes_window" | "/live/clip/get/notes_window" => Some(vec![
+                args[0].clone(),
+                args[1].clone(),
+                args[2].clone(),
+                // Kick Creh (36 / C1) on beat 1 and beat 3
+                rosc::OscType::Int(36), rosc::OscType::Float(0.0), rosc::OscType::Float(0.25), rosc::OscType::Float(100.0), rosc::OscType::Bool(false), rosc::OscType::Float(1.0),
+                rosc::OscType::Int(36), rosc::OscType::Float(2.0), rosc::OscType::Float(0.25), rosc::OscType::Float(100.0), rosc::OscType::Bool(false), rosc::OscType::Float(1.0),
+                // Snare Celebrate (38 / D1) on beat 2
+                rosc::OscType::Int(38), rosc::OscType::Float(1.0), rosc::OscType::Float(0.25), rosc::OscType::Float(95.0), rosc::OscType::Bool(false), rosc::OscType::Float(1.0),
+                // Hihat Closed H4 (42 / F#1) on 1.1.3
+                rosc::OscType::Int(42), rosc::OscType::Float(0.5), rosc::OscType::Float(0.25), rosc::OscType::Float(100.0), rosc::OscType::Bool(false), rosc::OscType::Float(1.0),
+            ]),
+            "/live/mixingpal/get/device_chain/fingerprint" => Some(vec![
+                args[0].clone(),
+                rosc::OscType::Int(1),
+                rosc::OscType::String(digest.clone()),
+            ]),
+            "/live/mixingpal/get/device_chain" => Some(vec![
+                args[0].clone(),
+                args[1].clone(),
+                rosc::OscType::Int(1),
+                rosc::OscType::String(if nested { "Kit Wrapper" } else { "Drum kit" }.into()),
+                rosc::OscType::Bool(true),
+                rosc::OscType::Bool(true),
+                rosc::OscType::Int(device_chains::INSTRUMENT),
+                rosc::OscType::String(if nested { "Instrument Rack" } else { "Drum Rack" }.into()),
+            ]),
+            "/live/mixingpal/get/rack/fingerprint" => {
+                let path = match args.get(1) {
+                    Some(rosc::OscType::String(p)) => p.as_str(),
+                    _ => return None,
+                };
+                let count = if nested && path == "0" { 1 } else { 5 };
+                Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    rosc::OscType::Int(count),
+                    rosc::OscType::String(digest.clone()),
+                ])
+            }
+            "/live/mixingpal/get/rack/chains_range" => {
+                let path = match args.get(1) {
+                    Some(rosc::OscType::String(p)) => p.as_str(),
+                    _ => return None,
+                };
+                if nested && path == "0" {
+                    return Some(vec![
+                        args[0].clone(), args[1].clone(), args[2].clone(), args[3].clone(),
+                        rosc::OscType::Int(1), rosc::OscType::Int(1),
+                        rosc::OscType::String("Main Kit".into()),
+                        rosc::OscType::Int(-1), rosc::OscType::Int(0), rosc::OscType::Int(0),
+                        rosc::OscType::Nil, rosc::OscType::Int(1), rosc::OscType::Int(1),
+                        rosc::OscType::String("Drum Rack".into()),
+                        rosc::OscType::Bool(true), rosc::OscType::Bool(true),
+                        rosc::OscType::Int(device_chains::INSTRUMENT),
+                        rosc::OscType::String("Drum Rack".into()),
+                    ]);
+                }
+                let pad_record = |name: &str, note: i32, sample: Option<&str>| -> Vec<rosc::OscType> {
+                    vec![
+                        rosc::OscType::String(name.into()),
+                        rosc::OscType::Int(note),
+                        rosc::OscType::Int(0),
+                        rosc::OscType::Int(0),
+                        sample.map_or(rosc::OscType::Nil, |s| rosc::OscType::String(s.into())),
+                        rosc::OscType::Int(1),
+                        rosc::OscType::Int(1),
+                        rosc::OscType::String("Simpler".into()),
+                        rosc::OscType::Bool(false),
+                        rosc::OscType::Bool(true),
+                        rosc::OscType::Int(device_chains::INSTRUMENT),
+                        rosc::OscType::String("Simpler".into()),
+                    ]
+                };
+                let mut reply = vec![
+                    args[0].clone(), args[1].clone(), args[2].clone(), args[3].clone(),
+                    rosc::OscType::Int(5), rosc::OscType::Int(1),
+                ];
+                reply.extend(pad_record("Kick Creh", 36, Some("Kick Creh.wav")));
+                reply.extend(pad_record("Snare Celebrate", 38, None));
+                reply.extend(pad_record("Snare Snapalappa", 39, None));
+                reply.extend(pad_record("Hihat Closed H4", 42, None));
+                reply.extend(pad_record("Hihat Open H14", 46, None));
+                Some(reply)
+            }
+            _ => None,
+        })
+    }
+
+    #[tokio::test]
+    async fn get_selected_clip_reads_open_arrangement_drum_clip_with_pad_names_in_one_call() {
+        let ctx = scripted_ctx(
+            drum_rack_mirror(),
+            fake_drum_rack_script(
+                vec![
+                    rosc::OscType::String("arrangement".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::Int(1),
+                    rosc::OscType::String("Hard Groove".into()),
+                ],
+                false,
+            ),
+        )
+        .await;
+        let res = execute(&ctx, "get_selected_clip", &json!({})).await;
+        assert_eq!(res.missing_reason, None, "{res:?}");
+        assert_eq!(res.value["selected_clip"]["kind"], "arrangement");
+        assert_eq!(res.value["selected_clip"]["track_name"], "«Drum kit»");
+        assert_eq!(res.value["selected_clip"]["index"], 0);
+        // Notes carry their Drum Rack pad name directly.
+        let notes = res.value["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), 4);
+        assert_eq!(notes[0]["pad"], "«Kick Creh»");
+        assert_eq!(notes[0]["sample"], "«Kick Creh.wav»");
+        assert_eq!(notes[1]["pad"], "«Hihat Closed H4»");
+        assert_eq!(notes[2]["pad"], "«Snare Celebrate»");
+        // Grouped drum_pattern makes velocities and hits scannable at a glance.
+        let pattern = res.value["drum_pattern"].as_array().unwrap();
+        assert_eq!(pattern.len(), 3);
+        assert_eq!(pattern[0]["pad"], "«Kick Creh»");
+        assert_eq!(pattern[0]["hits"], json!(["1.1.1 (v100)", "1.3.1 (v100)"]));
+        assert_eq!(pattern[0]["velocities"], json!({ "min": 100, "max": 100 }));
+        // Unused kit pads are surfaced so the mentor knows what else is loaded.
+        assert_eq!(
+            res.value["unused_pads"],
+            json!(["«Snare Snapalappa» (D#1)", "«Hihat Open H14» (A#1)"])
+        );
+    }
+
+    #[tokio::test]
+    async fn get_selected_clip_reads_open_session_clip_and_handles_no_clip_open() {
+        let session_ctx = scripted_ctx(
+            drum_rack_mirror(),
+            fake_drum_rack_script(
+                vec![
+                    rosc::OscType::String("session".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::Int(2),
+                    rosc::OscType::Int(1),
+                    rosc::OscType::String("Loop A".into()),
+                ],
+                false,
+            ),
+        )
+        .await;
+        let res = execute(&session_ctx, "get_selected_clip", &json!({})).await;
+        assert_eq!(res.missing_reason, None, "{res:?}");
+        assert_eq!(res.value["selected_clip"]["kind"], "session");
+        assert_eq!(res.value["selected_clip"]["slot"], 2);
+        assert_eq!(res.value["drum_pattern"][0]["pad"], "«Kick Creh»");
+
+        let empty_ctx = scripted_ctx(
+            drum_rack_mirror(),
+            fake_drum_rack_script(
+                vec![
+                    rosc::OscType::String("none".into()),
+                    rosc::OscType::Int(-1),
+                    rosc::OscType::Int(-1),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String("".into()),
+                ],
+                false,
+            ),
+        )
+        .await;
+        let none_res = execute(&empty_ctx, "get_selected_clip", &json!({})).await;
+        assert!(
+            none_res.missing_reason.as_deref().is_some_and(|r| r.starts_with("no_clip_open")),
+            "{none_res:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn arrangement_notes_attach_pad_names_from_drum_rack_nested_in_instrument_rack() {
+        let ctx = scripted_ctx(
+            drum_rack_mirror(),
+            fake_drum_rack_script(
+                vec![rosc::OscType::String("none".into()), rosc::OscType::Int(-1), rosc::OscType::Int(-1), rosc::OscType::Int(0), rosc::OscType::String("".into())],
+                true,
+            ),
+        )
+        .await;
+        let res = execute(&ctx, "get_arrangement_notes", &json!({ "track": 0, "index": 0 })).await;
+        assert_eq!(res.missing_reason, None, "{res:?}");
+        assert_eq!(res.value["notes"][0]["pad"], "«Kick Creh»");
+        assert_eq!(res.value["drum_pattern"].as_array().unwrap().len(), 3);
     }
 }
