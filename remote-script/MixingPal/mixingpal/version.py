@@ -49,10 +49,8 @@ from ..abletonosc.handler import AbletonOSCHandler
 # beat of a warped clip, which get_sample's profile cuts on. The app asks
 # for an exact version match before a question, so a stale script means a
 # reinstall; a lost frames reply still costs only the profile.
-# Version 17 adds /live/mixingpal/get/detail_clip: the clip currently open
-# in Clip View (Arrangement or Session, with track, index, MIDI flag, and
-# name) so FOCUS and get_selected_clip read the real open clip instead of
-# only Live's highlighted Session grid cell.
+# Version 17 adds /live/mixingpal/get/detail_clip so FOCUS and get_selected_clip
+# read the open Clip View clip instead of only Session's selected slot.
 WIRE_VERSION = 17
 
 

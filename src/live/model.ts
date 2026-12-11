@@ -14,7 +14,7 @@ export interface CuePoint {
   time: number;
 }
 
-/// The clip currently open in Clip View (Arrangement or Session).
+/// The clip currently open in Clip View.
 export interface DetailClip {
   kind: "arrangement" | "session";
   track: number;
@@ -49,8 +49,6 @@ export interface SetState {
   loop: boolean | null;
   loopStart: number | null;
   loopLength: number | null;
-  /// The selected device by index on its track, the selected Session
-  /// slot, and the clip currently open in Clip View.
   selectedDevice: { track: number; device: number } | null;
   selectedSlot: { track: number; scene: number } | null;
   detailClip: DetailClip | null;

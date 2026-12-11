@@ -58,7 +58,6 @@ pub fn key_arity(addr: &str) -> KeyArity {
         // The set's stored id, name, and path -- three strings, no key.
         // See mixingpal/set_identity.py and the 2026-09-07 spec.
         | "/live/mixingpal/get/set_identity"
-        // The clip currently open in Clip View (Arrangement or Session).
         | "/live/mixingpal/get/detail_clip"
         // The master track's level, pan, and chain -- one reply, no index.
         | "/live/mixingpal/get/master_mixer" => KeyArity::None,

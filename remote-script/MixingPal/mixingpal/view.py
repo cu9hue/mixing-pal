@@ -66,7 +66,6 @@ class ViewOverrideHandler(AbletonOSCHandler):
             return (self._track_index(), scene_index)
 
         def _locate_detail_clip(clip):
-            """Return (kind, track_index, clip_index) for `song.view.detail_clip`, or None."""
             tracks = list(self.song.tracks)
             is_arr = bool(getattr(clip, "is_arrangement_clip", False))
             kind = "arrangement" if is_arr else "session"
@@ -98,8 +97,6 @@ class ViewOverrideHandler(AbletonOSCHandler):
                     if c_idx is not None:
                         return (kind, t_idx, c_idx)
 
-            # Fallback when canonical_parent is absent or did not match: try the
-            # selected track first, then scan the remaining tracks.
             selected_idx = self._track_index()
             order = ([selected_idx] if 0 <= selected_idx < len(tracks) else []) + [
                 i for i in range(len(tracks)) if i != selected_idx
@@ -111,12 +108,7 @@ class ViewOverrideHandler(AbletonOSCHandler):
             return None
 
         def get_detail_clip(params: Optional[Tuple] = ()):
-            """The clip currently open in Clip View (Arrangement or Session).
-
-            Reply shape: (kind, track_index, clip_index, is_midi, name).
-            kind is "arrangement", "session", or "none" (with -1, -1, 0, "").
-            Never raises: an exception breaks out of osc_server's drain loop.
-            """
+            """Never raises: an exception breaks out of osc_server's drain loop."""
             try:
                 clip = getattr(self.song.view, "detail_clip", None)
                 if clip is None:

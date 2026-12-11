@@ -243,8 +243,6 @@ const SUBSCRIPTION_RESEND_INTERVAL: Duration = Duration::from_secs(10);
 /// said so; see `poll_kind`.
 const SET_IDENTITY_WIRE_VERSION: i64 = 12;
 
-/// The first wire version whose connector answers
-/// `/live/mixingpal/get/detail_clip`.
 const DETAIL_CLIP_WIRE_VERSION: i64 = 17;
 
 /// Same window `RequestTable::expire` uses to free a single-flight slot.

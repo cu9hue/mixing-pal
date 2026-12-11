@@ -83,7 +83,6 @@ fn decode_device_full(record: &[OscType]) -> Option<(String, i32, bool, bool)> {
 
 /// One (name, rack, active, kind, class) record, the shape every chain
 /// listing in the connector shares.
-/// The label, the kind, and whether the device is on.
 pub(crate) fn decode_device(record: &[OscType]) -> Option<(String, i32, bool)> {
     let (label, kind, active, _) = decode_device_full(record)?;
     Some((label, kind, active))

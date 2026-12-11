@@ -1010,7 +1010,6 @@ fn add_sections(payload: &mut serde_json::Value, locators: &[(String, f64)]) {
     }
 }
 
-/// A Drum Rack pad resolved for one MIDI pitch, used to label clip notes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DrumPad {
     /// Fenced pad name (as `rack_contents` produces it).
@@ -1021,8 +1020,6 @@ struct DrumPad {
     soloed: bool,
 }
 
-/// Top-level MIDI effects ahead of the track's instrument, plus Drum Rack pad
-/// labels when the instrument is (or wraps) a Drum Rack.
 struct TrackInstrumentContext {
     pre_midi_effects: Option<Vec<String>>,
     drum_pads: std::collections::BTreeMap<i32, DrumPad>,
@@ -1058,9 +1055,6 @@ fn collect_drum_pads(chains: &[rack_contents::RackChain]) -> std::collections::B
     pads
 }
 
-/// Reads the track's device chain in parallel with clip notes: extracts active
-/// MIDI effects ahead of the instrument, and if the instrument is a Rack,
-/// fetches Drum Rack pad labels (checking one level into an Instrument Rack).
 async fn track_instrument_context(query: Arc<LiveQuery>, track: i32) -> TrackInstrumentContext {
     let map = device_chains::get_device_chains_range(
         query.clone(),
@@ -1165,8 +1159,6 @@ fn annotate_note_array_with_pads(
     }
 }
 
-/// Attaches Drum Rack pad names to every note and appends a scannable
-/// `drum_pattern` (hits grouped by voice with velocities) plus `unused_pads`.
 fn add_drum_pad_context(
     payload: &mut serde_json::Value,
     pads: &std::collections::BTreeMap<i32, DrumPad>,
@@ -1647,9 +1639,8 @@ async fn run_clip_notes(
     clip: i64,
     note_offset: usize,
 ) -> ToolResult {
-    // Bracket the fetch with an identity sample. A paged read can
-    // span several seconds, and merging two clips' notes into one
-    // answer is the failure this catches.
+    // Bracket the fetch with track identity: a paged read spans seconds and
+    // must not merge notes from two tracks if topology shifts.
     let before = track_identity(&ctx.coalescer, track);
     // The chain/rack read sits inside the bracket too, or a moved track
     // would put its neighbour's MIDI effects or drum pads under these notes.
@@ -1720,9 +1711,8 @@ async fn run_arrangement_notes(
     note_offset: usize,
     range: Option<(f64, f64)>,
 ) -> ToolResult {
-    // Both halves of the standard bracket, exactly as get_clip_notes
-    // and get_rack_contents do it. get_arrangement_notes brackets
-    // the CLIP; this one catches the TRACK moving underneath it.
+    // `arrangement::get_arrangement_notes` brackets the clip; this catches
+    // the track moving underneath it.
     let before = track_identity(&ctx.coalescer, track);
     let (outcome, inst) = tokio::join!(
         arrangement::get_arrangement_notes(
@@ -1824,8 +1814,6 @@ struct DetailClipReply {
     name: String,
 }
 
-/// Decodes `/live/mixingpal/get/detail_clip`: `(kind, track, index, is_midi, name)`.
-/// `Ok(None)` means no clip is open; `Err(())` means a malformed reply.
 fn decode_detail_clip(reply: &[rosc::OscType]) -> Result<Option<DetailClipReply>, ()> {
     let [rosc::OscType::String(kind), track, index, is_midi, rosc::OscType::String(name)] = reply else {
         return Err(());
@@ -4302,12 +4290,9 @@ midi_flag_unavailable_for_tracks: 7 (their clips are listed, but whether the tra
                 args[0].clone(),
                 args[1].clone(),
                 args[2].clone(),
-                // Kick Creh (36 / C1) on beat 1 and beat 3
                 rosc::OscType::Int(36), rosc::OscType::Float(0.0), rosc::OscType::Float(0.25), rosc::OscType::Float(100.0), rosc::OscType::Bool(false), rosc::OscType::Float(1.0),
                 rosc::OscType::Int(36), rosc::OscType::Float(2.0), rosc::OscType::Float(0.25), rosc::OscType::Float(100.0), rosc::OscType::Bool(false), rosc::OscType::Float(1.0),
-                // Snare Celebrate (38 / D1) on beat 2
                 rosc::OscType::Int(38), rosc::OscType::Float(1.0), rosc::OscType::Float(0.25), rosc::OscType::Float(95.0), rosc::OscType::Bool(false), rosc::OscType::Float(1.0),
-                // Hihat Closed H4 (42 / F#1) on 1.1.3
                 rosc::OscType::Int(42), rosc::OscType::Float(0.5), rosc::OscType::Float(0.25), rosc::OscType::Float(100.0), rosc::OscType::Bool(false), rosc::OscType::Float(1.0),
             ]),
             "/live/mixingpal/get/device_chain/fingerprint" => Some(vec![
@@ -4408,20 +4393,17 @@ midi_flag_unavailable_for_tracks: 7 (their clips are listed, but whether the tra
         assert_eq!(res.value["selected_clip"]["kind"], "arrangement");
         assert_eq!(res.value["selected_clip"]["track_name"], "«Drum kit»");
         assert_eq!(res.value["selected_clip"]["index"], 0);
-        // Notes carry their Drum Rack pad name directly.
         let notes = res.value["notes"].as_array().unwrap();
         assert_eq!(notes.len(), 4);
         assert_eq!(notes[0]["pad"], "«Kick Creh»");
         assert_eq!(notes[0]["sample"], "«Kick Creh.wav»");
         assert_eq!(notes[1]["pad"], "«Hihat Closed H4»");
         assert_eq!(notes[2]["pad"], "«Snare Celebrate»");
-        // Grouped drum_pattern makes velocities and hits scannable at a glance.
         let pattern = res.value["drum_pattern"].as_array().unwrap();
         assert_eq!(pattern.len(), 3);
         assert_eq!(pattern[0]["pad"], "«Kick Creh»");
         assert_eq!(pattern[0]["hits"], json!(["1.1.1 (v100)", "1.3.1 (v100)"]));
         assert_eq!(pattern[0]["velocities"], json!({ "min": 100, "max": 100 }));
-        // Unused kit pads are surfaced so the mentor knows what else is loaded.
         assert_eq!(
             res.value["unused_pads"],
             json!(["«Snare Snapalappa» (D#1)", "«Hihat Open H14» (A#1)"])
