@@ -146,15 +146,25 @@ class ArrangementHandler(AbletonOSCHandler):
             clip = arrangement_clip_at(params)
             if clip is None:
                 return None
-            return (int(params[0]), int(params[1]), float(clip.length))
+            try:
+                return (int(params[0]), int(params[1]), float(clip.length))
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                return None
 
         def arrangement_num_notes(params: Tuple[Any]):
             clip = arrangement_clip_at(params)
-            if clip is None or not bool(getattr(clip, "is_midi_clip", False)):
+            if clip is None:
                 return None
-            start, end = source_note_range(clip)
-            notes = clip.get_notes_extended(0, 128, start, end - start)
-            return session_snapshot_reply(int(params[0]), int(params[1]), clip, notes)
+            if not bool(getattr(clip, "is_midi_clip", False)):
+                return (int(params[0]), int(params[1]), "not_midi_clip")
+            try:
+                start, end = source_note_range(clip)
+                notes = () if end <= start else clip.get_notes_extended(0, 128, start, end - start)
+                groove_amount = getattr(self.song, "groove_amount", None)
+                return session_snapshot_reply(
+                    int(params[0]), int(params[1]), clip, notes, groove_amount=groove_amount)
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                return None
 
         def arrangement_notes_window(params: Tuple[Any]):
             if len(params) != 7:
@@ -168,7 +178,12 @@ class ArrangementHandler(AbletonOSCHandler):
                 start, span = float(params[5]), float(params[6])
             except (TypeError, ValueError):
                 return None
-            notes = clip.get_notes_extended(from_pitch, pitch_span, start, span)
+            if span <= 0.0:
+                return notes_window_reply(int(params[0]), int(params[1]), window, ())
+            try:
+                notes = clip.get_notes_extended(from_pitch, pitch_span, start, span)
+            except (AttributeError, RuntimeError):
+                return None
             return notes_window_reply(
                 int(params[0]), int(params[1]), window, notes)
 

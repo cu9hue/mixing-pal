@@ -23,6 +23,17 @@ export interface DetailClip {
   name: string;
 }
 
+/// The device currently selected in Device View (including nested racks, returns, and master).
+export interface DetailDevice {
+  channel: "track" | "return" | "master";
+  track: number;
+  path: string;
+  name: string;
+  className: string;
+  isRack: boolean;
+  isActive: boolean;
+}
+
 export interface SetState {
   tempo: number | null;
   isPlaying: boolean;
@@ -52,6 +63,7 @@ export interface SetState {
   selectedDevice: { track: number; device: number } | null;
   selectedSlot: { track: number; scene: number } | null;
   detailClip: DetailClip | null;
+  detailDevice: DetailDevice | null;
 }
 
 export interface Delta {

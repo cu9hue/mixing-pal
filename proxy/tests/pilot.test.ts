@@ -643,10 +643,21 @@ describe("metered requests", () => {
     reply();
     await api("/v1/completions", request, first.token);
     expect((await api("/v1/completions", question(2, request.turn_id), second.token)).status).toBe(409);
-    expect((await api("/v1/completions", question(7), first.token)).status).toBe(400);
+    expect((await api("/v1/completions", question(9), first.token)).status).toBe(400);
     await env.DB.prepare("UPDATE budget SET allowance = spent").run();
     expect((await api("/v1/completions", question(), second.token)).status).toBe(503);
     expect(sent).toHaveLength(1);
+  });
+  test("admits rounds 1 through 8 in D1 and forces tool_choice none on round 8", async () => {
+    const user = await joined();
+    const turnId = crypto.randomUUID();
+    for (let round = 1; round <= 8; round++) {
+      reply();
+      const res = await api("/v1/completions", question(round, turnId), user.token);
+      expect(res.status, `round ${round}`).toBe(200);
+    }
+    expect(sent.slice(0, 7).every((b) => b.tool_choice === "auto")).toBe(true);
+    expect(sent[7].tool_choice).toBe("none");
   });
   test("applies server policy and settles actual cost without persisting project content", async () => {
     const user = await joined();

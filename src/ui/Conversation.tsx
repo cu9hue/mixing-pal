@@ -500,7 +500,7 @@ export function Conversation({
 
       let tracksRead: string[] = [];
       const out = await runTurn(tauriProvider(account.observe(), captureEpoch), tracked, turn, (name, args) => {
-        tracksRead = withTrackRead(tracksRead, args, state);
+        tracksRead = withTrackRead(tracksRead, args, state, name);
         setReads((all) => [...all, { name, args, done: false }]);
       }, { turnId, record: (event) => invoke("turn_event", { turnId, event }) });
       // The model's note changes, move label, and terms ride at the end of its

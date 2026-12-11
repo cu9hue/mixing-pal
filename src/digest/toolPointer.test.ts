@@ -34,6 +34,7 @@ const EMPTY: SetState = {
   selectedDevice: null,
   selectedSlot: null,
   detailClip: null,
+  detailDevice: null,
 };
 
 describe("the digest's tool pointer", () => {

@@ -49,7 +49,18 @@ function focusParts(state: SetState): string[] {
       parts.push(first === last ? `loop brace bar ${first}` : `loop brace bars ${first}–${last}`);
     }
   }
-  if (state.selectedDevice) {
+  if (state.detailDevice) {
+    const dev = state.detailDevice;
+    const where =
+      dev.channel === "master"
+        ? "Master"
+        : dev.channel === "return"
+          ? `Return ${dev.track}`
+          : trackLabel(state, dev.track);
+    const nested = dev.path.includes(".") ? ` at path ${dev.path}` : "";
+    const off = dev.isActive ? "" : " [off]";
+    parts.push(`selected device ${fence(dev.name)}${off} on ${where}${nested}`);
+  } else if (state.selectedDevice) {
     parts.push(`selected device ${state.selectedDevice.device} on ${trackLabel(state, state.selectedDevice.track)}`);
   }
   if (state.detailClip) {
@@ -59,7 +70,7 @@ function focusParts(state: SetState): string[] {
     const where = clip.kind === "arrangement" ? `clip ${clip.index}` : `slot ${clip.index}`;
     const view = clip.kind === "arrangement" ? "Arrangement" : "Session";
     parts.push(`open ${view} ${media} ${where}${named} on ${trackLabel(state, clip.track)}`);
-  } else if (state.selectedSlot) {
+  } else if (state.selectedSlot && (state.scriptVersion === null || state.scriptVersion < 17)) {
     parts.push(`selected Session slot ${state.selectedSlot.scene} on ${trackLabel(state, state.selectedSlot.track)}`);
   }
   return parts;
@@ -86,8 +97,16 @@ export function buildContext(
   const lines: string[] = [];
 
   const key = keyName(state.rootNote, state.scaleName);
+  const meter =
+    state.signatureNumerator !== null &&
+    state.signatureDenominator !== null &&
+    state.signatureNumerator > 0 &&
+    state.signatureDenominator > 0
+      ? ` · ${state.signatureNumerator}/${state.signatureDenominator}`
+      : "";
   lines.push(
     `SET  ${state.tempo === null ? "tempo unknown" : `${state.tempo} BPM`}` +
+      meter +
       `${key ? ` · ${key}` : " · no key set"}` +
       ` · ${state.isPlaying ? "playing" : "stopped"}`,
   );
@@ -184,15 +203,17 @@ export function buildContext(
   lines.push(
     "This is everything cached locally. For the clip currently open in Clip " +
       "View (Arrangement or Session, MIDI or audio, with Drum Rack pad names) " +
-      "use get_selected_clip; for pan, exact fader values, or a " +
-      "track's full mixer state use get_track_detail; for which clips exist " +
-      "and which tracks are MIDI use get_clips; for the notes in a clip " +
-      "use get_clip_notes; for what devices are on each track use " +
-      "get_device_chains; for what is inside a Rack use get_rack_contents; " +
-      "for the sample behind an audio clip or a Simpler use get_sample; " +
-      "for what plays where on the timeline use get_arrangement; " +
-      "for the notes in a timeline clip use get_arrangement_notes; " +
-      "for one device's parameter values use get_device_params; " +
+      "use get_selected_clip; for the device currently selected in Device View " +
+      "(including inside Racks, returns, or master) use get_selected_device; " +
+      "for one track's mixer, devices, arrangement, and clips together use " +
+      "get_track_overview; for a quick cached track snapshot use get_track_detail; " +
+      "for which clips exist and which tracks are MIDI use get_clips; for the " +
+      "notes in a Session clip use get_clip_notes; for what devices are on each " +
+      "track use get_device_chains; for what is inside a Rack use get_rack_contents; " +
+      "for the sample behind an audio clip or Simpler use get_sample; " +
+      "for what plays where on the timeline use get_arrangement; for the notes " +
+      "in a timeline clip use get_arrangement_notes; for one device's parameter " +
+      "values (including on returns/master, or filtered by name) use get_device_params; " +
       "for sends, routing, returns, the master, and automation use get_mixer.",
   );
   return lines.join("\n");

@@ -78,6 +78,8 @@ pub fn param_windows(num_params: usize) -> Vec<(usize, usize)> {
 /// name, longer than any stock Live parameter.
 const BYTES_PER_PARAM_STRING: usize = 64;
 
+pub const MAX_PARAM_STRINGS_PER_WINDOW: usize = (MAX_DATAGRAM - HEADER_SLACK) / BYTES_PER_PARAM_STRING;
+
 /// Windows over a device's parameter list for the STRING-valued ranged
 /// queries -- `/live/device/get/parameters/name_range` and
 /// `.../value_string_range`.
@@ -91,7 +93,7 @@ const BYTES_PER_PARAM_STRING: usize = 64;
 ///
 /// Derived from `MAX_DATAGRAM` rather than hardcoded, so it tracks the cap.
 pub fn param_string_windows(num_params: usize) -> Vec<(usize, usize)> {
-    even_split(num_params, (MAX_DATAGRAM - HEADER_SLACK) / BYTES_PER_PARAM_STRING)
+    even_split(num_params, MAX_PARAM_STRINGS_PER_WINDOW)
 }
 
 /// Known ceiling: `track_data` takes only a track range, and clip values are
@@ -115,6 +117,7 @@ pub fn param_string_windows(num_params: usize) -> Vec<(usize, usize)> {
 /// than one distinct range at a time, which is what makes the zombie-reply
 /// misattribution race in the whole-branch review possible. Pass 0 when
 /// none of the requested properties are `clip.*`.
+#[cfg(any(test, feature = "bench"))]
 pub fn track_chunks(
     num_tracks: usize,
     num_scenes: usize,
@@ -126,6 +129,29 @@ pub fn track_chunks(
     // via clip_props -- see the doc comment above.
     let values_per_track = props_per_track + clip_props * num_scenes.max(1);
     let tracks_per_chunk = (budget_values() / values_per_track.max(1)).max(1);
+    even_split(num_tracks, tracks_per_chunk)
+        .into_iter()
+        .map(|(start, span)| (start, start + span))
+        .collect()
+}
+
+/// Conservative byte ceiling for one track name in `track_data`: covers
+/// ~120 UTF-8 bytes of name plus NUL/padding and type tag.
+const BYTES_PER_TRACK_NAME: usize = 128;
+
+/// Byte-sized chunking for `track_data` so string properties (`track.name`)
+/// cannot overflow `MAX_DATAGRAM`. Pass `clip_props = 0` without `clip.*`.
+pub fn track_data_chunks(
+    num_tracks: usize,
+    num_scenes: usize,
+    scalar_props: usize,
+    string_props: usize,
+    clip_props: usize,
+) -> Vec<(usize, usize)> {
+    let bytes_per_track = scalar_props * BYTES_PER_VALUE
+        + string_props * BYTES_PER_TRACK_NAME
+        + clip_props * num_scenes.max(1) * BYTES_PER_VALUE;
+    let tracks_per_chunk = ((MAX_DATAGRAM - HEADER_SLACK) / bytes_per_track.max(1)).max(1);
     even_split(num_tracks, tracks_per_chunk)
         .into_iter()
         .map(|(start, span)| (start, start + span))
@@ -408,6 +434,15 @@ mod tests {
         }
         assert_eq!(chunks[0].0, 0);
         assert_eq!(chunks.last().unwrap().1, 50);
+    }
+
+    #[test]
+    fn track_data_chunks_splits_large_sets_by_string_name_bytes() {
+        assert_eq!(track_data_chunks(50, 8, 2, 1, 0), vec![(0, 50)]);
+        let chunks = track_data_chunks(100, 8, 2, 1, 0);
+        assert!(chunks.len() >= 2, "expected multiple chunks, got {chunks:?}");
+        assert_eq!(chunks.first().unwrap().0, 0);
+        assert_eq!(chunks.last().unwrap().1, 100);
     }
 
     #[test]

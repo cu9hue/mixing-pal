@@ -148,9 +148,9 @@ pub enum SampleError {
 
 /// The connector's statuses. Mapping to fixed strings keeps any text from
 /// Live, a path above all, out of a missing reason.
-const STATUSES: [&str; 8] = [
+const STATUSES: [&str; 9] = [
     "not_audio_clip", "empty_slot", "no_such_target", "not_a_simpler",
-    "no_sample", "multisample_not_readable", "sampler_not_readable", "path_too_long",
+    "no_sample", "multisample_not_readable", "sampler_not_readable", "drum_sampler_not_readable", "path_too_long",
 ];
 
 /// A number or nil. `Err` for any other type: the record is misaligned.
@@ -879,7 +879,7 @@ mod tests {
     fn a_status_reply_is_a_fixed_refusal() {
         for (status, reason) in [("not_audio_clip", "not_audio_clip"), ("empty_slot", "empty_slot"), ("no_such_target", "no_such_target"),
             ("not_a_simpler", "not_a_simpler"), ("no_sample", "no_sample"), ("multisample_not_readable", "multisample_not_readable"),
-            ("sampler_not_readable", "sampler_not_readable"), ("path_too_long", "path_too_long")] {
+            ("sampler_not_readable", "sampler_not_readable"), ("drum_sampler_not_readable", "drum_sampler_not_readable"), ("path_too_long", "path_too_long")] {
             let reply = vec![Int(3), Int(1), S("0".into()), S(status.into())];
             assert!(matches!(decode_reply(&reply, 3, &SampleTarget::Index(0)), Err(SampleError::Refused(r)) if r == reason), "{status}");
         }

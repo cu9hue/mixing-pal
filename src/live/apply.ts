@@ -1,4 +1,4 @@
-import { CuePoint, Delta, DetailClip, SetState, TrackState, emptyTrack } from "./model";
+import { CuePoint, Delta, DetailClip, DetailDevice, SetState, TrackState, emptyTrack } from "./model";
 
 export function emptySet(): SetState {
   return {
@@ -22,6 +22,7 @@ export function emptySet(): SetState {
     selectedDevice: null,
     selectedSlot: null,
     detailClip: null,
+    detailDevice: null,
   };
 }
 
@@ -106,6 +107,7 @@ export function setIdentityFrom(
 export const SELECTED_DEVICE_ADDR = "/live/view/get/selected_device";
 export const SELECTED_SLOT_ADDR = "/live/view/get/selected_clip";
 export const DETAIL_CLIP_ADDR = "/live/mixingpal/get/detail_clip";
+export const DETAIL_DEVICE_ADDR = "/live/mixingpal/get/detail_device";
 
 /** The open clip in Clip View, null when none is open, undefined for a malformed reply. */
 function detailClipFrom(args: unknown[]): DetailClip | null | undefined {
@@ -121,6 +123,29 @@ function detailClipFrom(args: unknown[]): DetailClip | null | undefined {
   return { kind, track, index, isMidi: midiFlag, name };
 }
 
+/** The selected device in Device View, null when none is selected, undefined for malformed reply. */
+function detailDeviceFrom(args: unknown[]): DetailDevice | null | undefined {
+  if (args.length !== 7) return undefined;
+  const [channel, track, path, name, className, isRack, isActive] = args;
+  if (
+    typeof channel !== "string" ||
+    typeof track !== "number" ||
+    typeof path !== "string" ||
+    typeof name !== "string" ||
+    typeof className !== "string"
+  ) {
+    return undefined;
+  }
+  const asBool = (v: unknown) => (typeof v === "boolean" ? v : typeof v === "number" ? v !== 0 : undefined);
+  const rackFlag = asBool(isRack);
+  const activeFlag = asBool(isActive);
+  if (rackFlag === undefined || activeFlag === undefined) return undefined;
+  if (channel === "none") return null;
+  if (channel !== "track" && channel !== "return" && channel !== "master") return undefined;
+  if (track < 0 || path === "") return undefined;
+  return { channel, track, path, name, className, isRack: rackFlag, isActive: activeFlag };
+}
+
 /** The two indices, null when either is -1, undefined for a reply of another shape. */
 function pairFrom(args: unknown[]): [number, number] | null | undefined {
   const [a, b] = args;
@@ -129,6 +154,20 @@ function pairFrom(args: unknown[]): [number, number] | null | undefined {
 }
 
 export function applyDelta(state: SetState, delta: Delta): SetState {
+  if (delta.addr === DETAIL_DEVICE_ADDR) {
+    const detailDevice = detailDeviceFrom(delta.args);
+    if (detailDevice === undefined) return state;
+    const same =
+      detailDevice?.channel === state.detailDevice?.channel &&
+      detailDevice?.track === state.detailDevice?.track &&
+      detailDevice?.path === state.detailDevice?.path &&
+      detailDevice?.name === state.detailDevice?.name &&
+      detailDevice?.className === state.detailDevice?.className &&
+      detailDevice?.isRack === state.detailDevice?.isRack &&
+      detailDevice?.isActive === state.detailDevice?.isActive;
+    return same ? state : { ...state, detailDevice };
+  }
+
   if (delta.addr === DETAIL_CLIP_ADDR) {
     const detailClip = detailClipFrom(delta.args);
     if (detailClip === undefined) return state;
@@ -166,7 +205,18 @@ export function applyDelta(state: SetState, delta: Delta): SetState {
     for (const [key, track] of Object.entries(state.tracks)) {
       if (Number(key) < n) tracks[Number(key)] = track;
     }
-    return { ...state, tracks };
+    return {
+      ...state,
+      tracks,
+      selectedTrack: state.selectedTrack !== null && state.selectedTrack >= n ? null : state.selectedTrack,
+      selectedDevice: state.selectedDevice && state.selectedDevice.track >= n ? null : state.selectedDevice,
+      selectedSlot: state.selectedSlot && state.selectedSlot.track >= n ? null : state.selectedSlot,
+      detailClip: state.detailClip && state.detailClip.track >= n ? null : state.detailClip,
+      detailDevice:
+        state.detailDevice && state.detailDevice.channel === "track" && state.detailDevice.track >= n
+          ? null
+          : state.detailDevice,
+    };
   }
 
   if (delta.addr === CUE_POINTS_ADDR) {

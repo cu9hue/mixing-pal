@@ -11,6 +11,8 @@
     "get_device_params",
     "get_rack_contents",
     "get_sample",
-    "get_selected_clip"
+    "get_selected_clip",
+    "get_selected_device",
+    "get_track_overview"
   ]
 }

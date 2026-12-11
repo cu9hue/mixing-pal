@@ -103,6 +103,11 @@ pub fn tool_schema() -> serde_json::Value {
             let optional = !required.as_array().is_some_and(|r| r.contains(&json!(key)));
             if let (true, Some(t)) = (optional, prop["type"].as_str()) {
                 prop["type"] = json!([t, "null"]);
+                if let Some(variants) = prop.get_mut("enum").and_then(|v| v.as_array_mut()) {
+                    if !variants.iter().any(|v| v.is_null()) {
+                        variants.push(serde_json::Value::Null);
+                    }
+                }
             }
         }
     }
@@ -115,7 +120,7 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_track_detail",
-                "description": "Mixer state for one track: name, fader position, fader in dB, pan, mute, solo. Read from a local mirror that is refreshed about every 2 seconds, so the result carries the age of the data. Does not include devices. For sends, routing, groups, return tracks, the master, and whether the fader or pan is automated, use get_mixer.",
+                "description": "Cached mixer snapshot for one track (name, volume, pan, mute, solo, refreshed ~every 2s). Prefer get_mixer or get_track_overview for live routing, sends, groups, returns, master, and automation state.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -129,13 +134,13 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_clip_notes",
-                "description": "MIDI notes in the source note_range of one session-view clip. start is absolute source beat time as shown in Live's clip editor; duration is in quarter-note beats. source_start_beats is the playback start marker, not necessarily zero. note_range covers the markers and enabled loop and can include inactive source notes; only notes inside loop_region repeat. When the song's current signature is known, use each note's clip_position in producer-facing instructions: one-based bar.beat.sixteenth as Live displays it, the beat digit counting the signature's denominator unit, computed from the song signature (bar_positions_assume_current_signature). A +/- beats remainder is how far the note sits off the sixteenth grid: microtiming, a triplet, or swing, not a rounding error. duration_notation names a duration that is a plain note value. The result also gives source_length_beats and loop_region, with readable start_position/end_position when possible. A note with mute true does not sound and must be excluded from rhythm or harmony claims. A note with probability below 1 plays on only that share of passes. source_length_beats is Live's clip length, which is the loop length when looping is true. It is not a finite playback span: a looping clip's source notes repeat while the clip is launched. note is Ableton Live's displayed pitch label and is authoritative: octave labels vary between applications, so do not derive a different octave from pitch. When the track's instrument is a Drum Rack, each note carries its Drum Rack pad name (and sample when exposed), drum_pattern groups the sounding hits by pad with positions and velocities, and unused_pads lists other loaded pads in the kit. Queried from Live at call time. A dense clip is fetched in pieces; if a piece cannot be read the result says so. Clip slot indices come from get_clips, which also says whether the track is MIDI; an audio clip has no notes to read. Source notes and loop state are checked before and after the read; clip_changed means discard and retry after the clip is stable. Output is paged at 1024 source notes. If next_note_offset is present, call again with that note_offset. Keep the clip unchanged between calls; source read errors remain separate from output paging. pre_midi_effects lists the top-level MIDI effects that are on, such as Scale, Chord or Arpeggiator, ahead of the track's instrument: they change the notes before they sound, so these are the notes the clip sends, not what plays. MIDI effects inside a Rack are not checked; open the Rack with get_rack_contents. pre_midi_effects_unread means the chain could not be read to check.",
+                "description": "MIDI notes in one session-view clip (slot indices come from get_clips; use get_selected_clip for the open clip). Returns notes with authoritative Ableton pitch label (note), clip_position (1-based bar.beat.sixteenth counting the signature's denominator unit; +/- remainder is microtiming/swing), duration_notation, velocity, mute (muted notes do not sound), probability (<1 plays on that share of passes), groove when assigned, loop_region, and pre_midi_effects. On a Drum Rack track, adds pad names, drum_pattern, and unused_pads. Output pages at 1024 notes via next_note_offset; clip_changed means discard and retry.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "note_offset": {"type":"integer","minimum":0,"description":"Start at this offset in the ordered source notes; use next_note_offset to continue a capped output."},
+                        "note_offset": {"type":"integer","minimum":0,"description":"Start offset for continuing a capped output via next_note_offset."},
                         "track": { "type": "integer", "description": "Zero-based track index." },
-                        "clip": { "type": "integer", "description": "Zero-based clip slot index within that track." }
+                        "clip": { "type": "integer", "description": "Zero-based clip slot index." }
                     },
                     "required": ["track", "clip"]
                 }
@@ -145,12 +150,12 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_clips",
-                "description": "Session-view clip overview: by default, reads the first 16 slots of each track and returns filled slots with their index and name, plus whether the track is MIDI. Supply track to read up to 1024 slots of that track, beginning at start_slot (default 0). Queried from Live at call time; slot names are read in bounded pages per track. Call this first to find out which clips exist and what their slot indices are, then use get_clip_notes to read one. Slot indices are the real ones and have gaps, because a producer's session grid does. An empty list means no filled slots in the returned scope; check missing and next_slot before claiming the whole track is empty. Arrangement-view clips are not covered. A track whose midi field is absent had its clips read but its kind unknown. Tracks that did not answer are listed separately under missing. The combined map also has an output byte budget. A next_slot means more slots remain: call again with that track and start_slot set to next_slot. Group tracks have no direct clips.",
+                "description": "Session-view clip overview (first 16 slots per track, or up to 1024 slots when track is supplied). Returns filled slot indices, names, and whether each track is MIDI; use slot indices with get_clip_notes. Check missing and next_slot before claiming a track is empty. Arrangement clips are not covered; Group tracks have no direct clips.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "track": {"type":"integer","minimum":0,"description":"Optional zero-based track index."},
-                        "start_slot": {"type":"integer","minimum":0,"description":"Continue a selected track from next_slot. Requires track."}
+                        "start_slot": {"type":"integer","minimum":0,"description":"Continue from next_slot (requires track)."}
                     },
                     "required": []
                 }
@@ -160,14 +165,14 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_arrangement",
-                "description": "Every track's arrangement placements: for each clip, its index, start_beats, length_beats, muted state, MIDI type, and its name when it has one. These are beats, never bar counts. A placement is audible only when muted is false; is_midi false means it is audio and has no MIDI notes. Each track carries its name when known. When the current time signature is known, each clip also has start_position, one-based bar.beat.sixteenth as Live shows it, end_position, the first position after the clip (16 bars from 1.1.1 end at 17.1.1), and length_bars, and each track has first_unmuted_start, the start_position of its earliest unmuted placement in the returned scope. Use these when speaking about bars, never start_beats (in 4/4, start_beats 32 is 9.1.1). When the set has locators, each clip has sections: the sections of the SECTIONS line it overlaps, in song order, a section running from its locator to the next and the last to the song's end. A clip that ends on a locator does not play in the section that locator starts; an empty list means the clip ends before the first locator; sections is absent when the locator list did not fit one reply. Base every claim about which section a clip plays in on sections and end_position; never add length_bars to start_position yourself. A loop_region is present when the clip loops, audio or MIDI: a MIDI clip's source notes repeat in that region through the clip's length_beats, so an absent note after one loop is not silence. When the current time signature is known, a looping clip also has repeats_every_bars, the loop's length in bars: loop_region is in beats, so [0, 4] in 4/4 is a 1-bar loop. A clip with no name field is unnamed, which is normal on the timeline - Live shows a derived label there and most producers never name an arrangement clip, so position is usually what identifies a clip rather than its name. Queried from Live at call time; placements are read in bounded pages per track. The context block's SECTIONS line names the producer's locators and their positions, but says nothing about what plays in them - this is how to find out. An empty list means no placements in the returned scope; check missing, changed, truncated and next_clip_index before claiming the whole timeline is empty. Session-view clips are not covered; use get_clips for those, and their slot indices are different numbers from these. Use the index reported here with get_arrangement_notes to read a MIDI clip's notes. Tracks that did not answer are listed separately under missing, and a track whose timeline was too long to read in full is marked truncated. For a section question, supply start_beats and end_beats to filter overlapping placements before the 512-placement output cap. To recover a truncated track, request its track index with next_clip_index as clip_offset; retain the same range. Group tracks have no direct placements; their child tracks carry them.",
+                "description": "Arrangement-view clip placements across all tracks or one track: clip index (for get_arrangement_notes), start_position, end_position, the first position after the clip, length_bars, first_unmuted_start, sections (from SECTIONS locators), muted, is_midi, loop_region, repeats_every_bars, the loop's length in bars, and name when set. Use start_position/end_position/sections for bar and section claims (never add length_bars to start_position; beats are quarter notes, not bars). Supply start_beats/end_beats to filter a section before the 512-placement cap; continue truncated tracks with track + clip_offset. Group tracks have no direct placements.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "track": {"type":"integer","minimum":0,"description":"Optional zero-based track index; omit to read all tracks."},
-                        "start_beats": {"type":"number","minimum":0,"description":"Optional inclusive range start in beats; without end_beats the range runs to the end of the timeline. In 4/4 bars 17–32 are [64,128)."},
-                        "end_beats": {"type":"number","exclusiveMinimum":0,"description":"Optional exclusive range end in beats; without start_beats the range starts at beat 0. Keeps placements that overlap the range, including clips starting before it."},
-                        "clip_offset": {"type":"integer","minimum":0,"description":"Continue a selected track from next_clip_index. Requires track. Keep the same beat range when continuing."}
+                        "track": {"type":"integer","minimum":0,"description":"Optional zero-based track index; omit for all tracks."},
+                        "start_beats": {"type":"number","minimum":0,"description":"Optional inclusive start in song beats (in 4/4, bars 17-32 are [64,128))."},
+                        "end_beats": {"type":"number","exclusiveMinimum":0,"description":"Optional exclusive end in song beats."},
+                        "clip_offset": {"type":"integer","minimum":0,"description":"Continue from next_clip_index (requires track, keep same beat range)."}
                     },
                     "required": []
                 }
@@ -177,15 +182,15 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_arrangement_notes",
-                "description": "The MIDI notes of one arrangement-view clip. view says which list notes is. With view played, notes lists what sounds, in song order: a source note appears once per loop pass, with timeline_position where it sounds in the song, clip_position where it lives in the clip, and pass, the loop pass it belongs to. When the clip loops, loop says so in words, such as \"a 1-bar loop of 4 notes played 2 times, bars 2-3\": say that when you describe the part. count is how many notes sound; source_notes is how many the clip holds, the number the producer sees in the clip editor. Describe the part by what plays: a 1-bar loop of four notes stretched over two bars is eight notes, four in each bar. Edits happen in the clip: deleting or moving a source note changes every pass. Give edit instructions by clip_position, and use timeline_position to say where a note sounds. To change one pass only, the producer must first consolidate or split the clip; say so. Muted source notes do not sound and must be excluded from rhythm or harmony claims; they are listed once under muted_notes. Supply start_beats and end_beats, song beats as in get_arrangement, to list only the notes that start sounding inside that range; a note held into the range from before it is not listed. When more than 256 notes would be listed, the clip is muted, or its notes cannot be placed, view is source and view_reason says why; a partial read or a note_offset above 0 also returns the source view, and a partial read leaves out source_notes. notes then lists each source note once: start is absolute source beat time as shown in Live's clip editor, and timeline_position is where the note first sounds in the song. Playback starts at the start marker and wraps from the loop end to the loop start, so a note before the marker can first sound on the second pass; a note with no timeline_position never sounds in this placement. A note with mute true does not sound. A looping clip repeats every repeats_every_beats (repeats_every_bars) until length_beats ends: loop_passes counts the passes through the loop in this placement, and loop_pass_starts gives where each pass begins in the song. Never call the portion after one loop silent. duration is in quarter-note beats. source_start_beats is the playback start marker. note_range covers the markers and enabled loop and can include inactive source notes; only notes inside loop_region repeat. When the current signature is known, use clip_position (source) or timeline_position (song) in producer-facing instructions: one-based bar.beat.sixteenth as Live displays it, the beat digit counting the signature's denominator unit. A +/- beats remainder is how far the note sits off the sixteenth grid: microtiming, a triplet, or swing, not a rounding error. duration_notation names a duration that is a plain note value. note is Ableton Live's displayed pitch label and is authoritative: octave labels vary between applications, so do not derive a different octave from pitch. When the track's instrument is a Drum Rack, each note carries its Drum Rack pad name (and sample when exposed), drum_pattern groups the sounding hits by pad with positions and velocities, and unused_pads lists other loaded pads in the kit. A note with probability below 1 plays on only that share of passes; one at 0 never plays and is not listed as sounding. Queried from Live at call time and fetched in pages. The result includes start_beats and length_beats, which are beats, never bar counts; when the current signature is known it also includes start_position, one-based bar.beat.sixteenth, end_position, the first position after the clip, and length_bars. loop_region and note_range are in the clip's own source time, like clip_position, not song time. The index comes from get_arrangement and is that clip's position on the track's timeline - it is NOT a session slot index, and get_clip_notes will not accept it. The read is bracketed by an identity check: if the clip at that index changed while it was being read, which happens when a clip is added earlier in the timeline, the notes are refused rather than returned under the wrong clip's name. If its notes change during the read, the result is missing with clip_changed: read again once the clip is stable. An audio clip returns missing_reason not_midi_clip. In the source view, output is paged at 1024 source notes. If next_note_offset is present, call again with that note_offset. Keep the clip unchanged between calls; source read errors remain separate from output paging. pre_midi_effects lists the top-level MIDI effects that are on, such as Scale, Chord or Arpeggiator, ahead of the track's instrument: they change the notes before they sound, so these are the notes the clip sends, before those effects. MIDI effects inside a Rack are not checked; open the Rack with get_rack_contents. pre_midi_effects_unread means the chain could not be read to check.",
+                "description": "MIDI notes of one arrangement clip (index comes from get_arrangement; use get_selected_clip for the open clip). Includes start_position and end_position, the first position after the clip, duration_notation, and positions counting the signature's denominator unit (+/- remainder is microtiming/swing). When view is played, notes lists every sounding pass in song order with timeline_position, clip_position, pass, loop summary, and muted_notes separately (edits apply to clip_position across every pass unless split/consolidated). When view is source (>256 played notes, muted, or paged), notes lists source notes once with timeline_position where the note first sounds in the song (notes without it never sound). Includes groove when assigned, pre_midi_effects, and on Drum Rack tracks pad names, drum_pattern, and unused_pads. Supply start_beats/end_beats to slice a section; page source view via next_note_offset.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "note_offset": {"type":"integer","minimum":0,"description":"Start at this offset in the ordered source notes; use next_note_offset to continue a capped output. Above 0 it returns the source view."},
+                        "note_offset": {"type":"integer","minimum":0,"description":"Start offset in source notes (above 0 returns source view)."},
                         "track": { "type": "integer", "description": "Zero-based track index." },
-                        "index": { "type": "integer", "description": "The clip's position in that track's arrangement, as reported by get_arrangement." },
-                        "start_beats": {"type":"number","minimum":0,"description":"Optional inclusive range start in song beats; without end_beats the range runs to the end of the clip. In 4/4 bars 2–3 are [4,12)."},
-                        "end_beats": {"type":"number","exclusiveMinimum":0,"description":"Optional exclusive range end in song beats; without start_beats the range starts at beat 0."}
+                        "index": { "type": "integer", "description": "Clip index from get_arrangement (not a session slot)." },
+                        "start_beats": {"type":"number","minimum":0,"description":"Optional inclusive song beat start."},
+                        "end_beats": {"type":"number","exclusiveMinimum":0,"description":"Optional exclusive song beat end."}
                     },
                     "required": ["track", "index"]
                 }
@@ -195,12 +200,12 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_device_chains",
-                "description": "The device chain on every regular track, in order, named as the producer named them. Return and master chains come from get_mixer. A Rack is listed as one device, marked [rack]; call get_rack_contents on it to see what is inside. When the producer renamed a device, Live's own name for it follows in parentheses: «Dorian #4» (Scale) is a Scale device. [instrument] and [midi effect] mark what a device is; an unmarked device is an audio effect, or one Live does not classify. [off] marks a device switched off right now, which may be automation at the playhead. Queried from Live at call time in bounded pages. Call this first to find out which devices exist and what their indices are, then use get_device_params to read one. An empty list means no devices in the returned scope; check missing and next_device_offset before claiming the whole track is empty. Tracks that did not answer are listed separately under missing. The combined map also has an output byte budget. Device indices equal device_offset plus the position in the returned list. If next_device_offset is present, request that track with device_offset set to it. An empty page describes only the returned scope.",
+                "description": "Device chains on every regular track in order. Return and master chains come from get_mixer. Labels: [rack] (open with get_rack_contents), [instrument], [midi effect], [off] (switched off right now, which may be automation at the playhead), and Live's class name in parentheses when renamed like «Dorian #4» (Scale). Use indices with get_device_params; check missing and next_device_offset before claiming a track is empty.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "track": {"type":"integer","minimum":0,"description":"Optional zero-based track index."},
-                        "device_offset": {"type":"integer","minimum":0,"description":"Continue a selected track from next_device_offset. Requires track."}
+                        "device_offset": {"type":"integer","minimum":0,"description":"Continue from next_device_offset (requires track)."}
                     },
                     "required": []
                 }
@@ -210,11 +215,11 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_mixer",
-                "description": "The mixer, queried from Live at call time. For each track: volume and pan as Live shows them, its sends named by the return track each one feeds, its output routing, and group_track, the index of the Group it sits in. For each return track and the master: level, pan, and device chain, labelled as get_device_chains labels devices. A volume_automation, pan_automation, or send automation field means that control is automated: the value shown is only its value at the playhead, never the setting; \"overridden\" means the producer moved it off its automation. Routing and levels are settings, not sound: a send level says nothing about how loud the reverb is. Tracks, returns, or the master that did not answer are named in missing_reason. Supply track to read one track; returns and the master are always read.",
+                "description": "Live mixer state for all tracks or one track, plus always all returns and the master: volume, pan (including split stereo), sends named by return track, output routing, group_track, and return/master device chains. An automation field (\"automated\" or \"overridden\") means the shown value is only its value at the playhead, never the setting. Levels and routing are settings, not loudness.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "track": {"type":"integer","minimum":0,"description":"Optional zero-based track index; omit to read every track."}
+                        "track": {"type":"integer","minimum":0,"description":"Optional zero-based track index; omit for every track."}
                     },
                     "required": []
                 }
@@ -224,17 +229,19 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_device_params",
-                "description": "Every parameter of one device, as a name and a formatted value such as \"80.0 Hz\" or \"-12.0 dB\". Queried from Live at call time and fetched in pages. Device indices come from get_device_chains. The device's on/off switch is itself a parameter, conventionally the first one and named Device On, so a device listed in the chain may be switched off and this is how to find out. On a Rack this returns the Rack's own macros; for the devices inside it use get_rack_contents and then pass a longer path here. A device with more than 256 parameters is truncated and the result says so. Each call returns up to 256 parameters starting at offset (default 0). When next_offset is present, call again with that offset; parameter indices stay absolute. A parameter with automation \"automated\" is automated: its value is only the value at the playhead, never the setting; \"overridden\" means the producer moved it off its automation.",
+                "description": "Parameters of one device on a regular track, return track, or master, as name and formatted value (plus class_name, is_active, and sidechain_source when routed). Includes the on/off switch (Device On). On a Rack returns its macros; use get_rack_contents to inspect inner chains. Pass filter (substring, e.g. \"freq\", \"ratio\", \"threshold\") to search large plugins in one call; otherwise pages 256 params via offset/next_offset. automation \"automated\"/\"overridden\" means the value is only the value at the playhead.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "offset": {"type":"integer","minimum":0,"description":"Parameter index to start at; use next_offset to continue a partial read."},
-                        "track": { "type": "integer", "description": "Zero-based track index." },
+                        "channel": {"type":"string","enum":["track","return","master"],"description":"Channel kind (default \"track\"). Use \"return\" with return index or \"master\" with track 0."},
+                        "track": { "type": "integer", "description": "Zero-based track or return index (pass 0 when channel is \"master\")." },
                         "path": {
                             "type": "array",
                             "items": { "type": "integer" },
-                            "description": "Zero-based indices from the track to the device, alternating device and chain: [2] is top-level device 2; [2, 0, 1] is device 1 in chain 0 of the rack at device 2. Always an odd number of entries, at most 9. Device indices come from get_device_chains, chain indices from get_rack_contents."
-                        }
+                            "description": "Odd-length path of alternating device/chain indices, e.g. [2] or [2, 0, 1] (at most 9 entries)."
+                        },
+                        "filter": {"type":"string","description":"Optional case-insensitive substring to match parameter names across the full device (ideal for large EQs/synths)."},
+                        "offset": {"type":"integer","minimum":0,"description":"Parameter index to start at; use next_offset to continue."}
                     },
                     "required": ["track", "path"]
                 }
@@ -244,18 +251,19 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_rack_contents",
-                "description": "What is inside one Rack: each chain in order, the devices on it, and for a Drum Rack the MIDI note of its pad with note_name as Live labels it (36 is C1), plus sample_name when Live exposes a sample file. Devices in a chain carry the same labels as in get_device_chains: [rack], [instrument], [midi effect], [off], and Live's own name when renamed. Keep descending those marked devices before claiming which pads a nested kit contains. A generic device name such as Simpler does not identify the sound; use sample_name or the producer's pad name, and do not claim a hat or kick when neither identifies it. Chains that are muted or soloed are marked; nothing is said about the others. Queried from Live at call time and fetched in pages. Use this when get_device_chains marks a device [rack]. An empty page describes only the requested scope; use is_rack and total_chains to distinguish a device that is not a Rack from an empty Rack. A rack with more than 128 chains is truncated and the result says so; a chain lists up to 32 devices beginning at device_offset. When next_device_offset is present, repeat with offset set to that chain index and device_offset set to next_device_offset. The device path index is device_offset plus the position in the returned device list. Chain indices from here go into the path of get_device_params to read a device inside the rack, or back into get_rack_contents for a rack nested inside a chain. Each call returns up to 128 chains starting at offset (default 0). When next_offset is present, call again with that offset; chain indices stay absolute.",
+                "description": "Chains and devices inside one [rack] on a track, return, or master. For Drum Racks includes pad MIDI note, note_name, and sample_name when exposed (use sample_name or pad name, not generic Simpler, to identify sounds; descend nested [rack] devices). Marks muted/soloed chains. Use is_rack and total_chains to tell a device that is not a Rack from an empty Rack. Pages 128 chains via offset/next_offset and 32 devices per chain via device_offset/next_device_offset.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "device_offset": {"type":"integer","minimum":0,"description":"Device index within each chain to start listing at. To continue one chain, set offset to its chain index and device_offset to its next_device_offset."},
-                        "offset": {"type":"integer","minimum":0,"description":"Chain index to start at; use next_offset to continue a partial read."},
-                        "track": { "type": "integer", "description": "Zero-based track index." },
+                        "channel": {"type":"string","enum":["track","return","master"],"description":"Channel kind (default \"track\"). Use \"return\" with return index or \"master\" with track 0."},
+                        "track": { "type": "integer", "description": "Zero-based track or return index (pass 0 when channel is \"master\")." },
                         "path": {
                             "type": "array",
                             "items": { "type": "integer" },
-                            "description": "Zero-based indices from the track to the device, alternating device and chain: [2] is top-level device 2; [2, 0, 1] is device 1 in chain 0 of the rack at device 2. Always an odd number of entries, at most 9. Device indices come from get_device_chains, chain indices from get_rack_contents."
-                        }
+                            "description": "Odd-length path of alternating device/chain indices, e.g. [2] or [2, 0, 1] (at most 9 entries)."
+                        },
+                        "offset": {"type":"integer","minimum":0,"description":"Chain index to start at; use next_offset to continue."},
+                        "device_offset": {"type":"integer","minimum":0,"description":"Device index within each chain to start at; use next_device_offset to continue."}
                     },
                     "required": ["track", "path"]
                 }
@@ -265,19 +273,20 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_sample",
-                "description": "The sample behind one audio clip or one Simpler, read from Live at call time: the file name only (never its folder), the file's length and sample rate, warp (false or the mode, such as Complex), gain, transpose and detune, and region: the part of the file that plays, as seconds of the file, with plays saying it in words. For an arrangement clip, plays includes the bars and, when it loops, how many times, such as \"a 1-bar loop played 4 times\"; an unwarped loop is counted at the current tempo. A session clip says what it plays when launched. A Simpler gives its mode (Classic, One-Shot, Slice): in Classic and One-Shot the pitch follows the MIDI note and C3 plays the sample at its original pitch plus Transpose and Detune; in Slice, slices is the count of slices cut from that region. Pass exactly one of slot (a session clip, from get_clips), index (an arrangement clip, from get_arrangement) or path (a Simpler, as in get_device_params; a Drum Rack pad's Simpler is [rack, chain, device] from get_rack_contents). This describes the file and Live's settings, not what the mix sounds like: devices, the fader and the rest of the set are not in it. missing_reason not_audio_clip is a MIDI clip; empty_slot, no_such_target, not_a_simpler, no_sample (an empty Simpler), multisample_not_readable, sampler_not_readable and path_too_long say why nothing was read; region_unavailable keeps the settings without a region. For the played region it also gives analysis, measured from the file: sample and true peak, RMS (unweighted: a full-scale sine reads -3 dBFS), crest factor, full-scale sample count, band shares, spectral centroid, stereo correlation and side-to-mid (whole and below 150 Hz), pitch as a note in Live's naming (raw, and after Transpose and Detune), onsets per second, leading silence, and attack and tail for one hit. These stats describe the file's region before clip gain, warping, devices and the fader: never the mix. A null stat has its reason in null_because; an analysis missing_reason (file_missing, file_online_only: iCloud Drive, Dropbox or another cloud folder has not downloaded it, file_not_permitted: macOS did not let Mixing Pal read the folder, which the producer can usually allow in System Settings under Privacy & Security, Files and Folders, unsupported_format, unsupported_channels, decode_failed, region_too_long, analysis_timeout, file_shorter_than_region: the region starts after the file ends, file_unreachable: the drive holding it did not answer, analysis_busy: too many samples were asked for at once, so ask again for fewer, analysis_failed: a fault in Mixing Pal, not the file) keeps the rest of the result; analysis_timeout and file_unreachable often pass (a drive waking, a busy share, a macOS permission prompt still open), so ask once more before telling the producer; file_short_by_s says the file ends partway through the region Live plays. profile: true adds rms_dbfs and centroid_hz per beat on a warped clip (beat counts the clip's own beats, not song position), per half second otherwise; a long region gets longer steps (every 2, 4 or more beats, or longer than half a second), so read each value against its beat or at_s; use it only for how the sample changes over time.",
+                "description": "File settings and audio analysis for one audio clip or Simpler: file name only, length, sample rate, warp, gain, transpose/detune, played region/plays, and analysis (peak, RMS, crest, bands, centroid, stereo correlation, pitch, onsets, attack/tail). Describes the file's region before clip gain, warping, devices and the fader — not what the mix sounds like. Pass exactly one of slot, index, or path (channel \"return\"/\"master\" allowed with path; Drum Sampler and Sampler are not readable via Live's API). analysis_timeout and file_unreachable often pass, so ask once more before telling the producer. profile: true adds time-sliced rms_dbfs and centroid_hz.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "track": { "type": "integer", "description": "Zero-based track index." },
-                        "slot": { "type": "integer", "minimum": 0, "description": "A session clip slot, as reported by get_clips." },
-                        "index": { "type": "integer", "minimum": 0, "description": "An arrangement clip's position on the track's timeline, as reported by get_arrangement." },
+                        "channel": {"type":"string","enum":["track","return","master"],"description":"Optional channel kind for device path targets (default \"track\")."},
+                        "track": { "type": "integer", "description": "Zero-based track index (or return index / 0 for master with path)." },
+                        "slot": { "type": "integer", "minimum": 0, "description": "Session clip slot from get_clips." },
+                        "index": { "type": "integer", "minimum": 0, "description": "Arrangement clip index from get_arrangement." },
                         "path": {
                             "type": "array",
                             "items": { "type": "integer" },
-                            "description": "Zero-based indices from the track to a Simpler, alternating device and chain, as in get_device_params. Always an odd number of entries, at most 9."
+                            "description": "Odd-length device path to a Simpler, e.g. [0, 0, 0]."
                         },
-                        "profile": { "type": "boolean", "description": "true adds level and brightness across the region, per beat or per half second, in longer steps on a long region. Leave it out unless the question is how the sample changes over time." }
+                        "profile": { "type": "boolean", "description": "true adds level and brightness over time (use only when asking how the sample evolves)." }
                     },
                     "required": ["track"]
                 }
@@ -287,16 +296,45 @@ fn declared_tools() -> serde_json::Value {
             "type": "function",
             "function": {
                 "name": "get_selected_clip",
-                "description": "Reads the clip currently open in Live's Clip View in one call — whether it is in Arrangement or Session, MIDI or audio. Use this first whenever the producer refers to this clip, my groove, my pattern, or what is selected. For a MIDI clip, returns the same notes, timing, loop summary, pre_midi_effects, and (on a Drum Rack track) pad names, drum_pattern, and unused_pads as get_arrangement_notes or get_clip_notes, plus a selected_clip header with kind, track, track_name, index/slot, and name. For an audio clip, returns its get_sample settings and analysis. Returns missing_reason no_clip_open if no clip is open in Clip View; then use get_arrangement and get_clips to locate clips.",
+                "description": "Reads the clip currently open in Live's Clip View in one call (Arrangement or Session, MIDI or audio). Call this first when the producer asks about this clip, my groove, my pattern, or what is selected. Returns full notes + drum_pattern (MIDI) or sample analysis (audio) plus a selected_clip header, or missing_reason no_clip_open.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "note_offset": {"type":"integer","minimum":0,"description":"Optional offset for continuing a capped MIDI note output."},
-                        "start_beats": {"type":"number","minimum":0,"description":"Optional inclusive song beat start when the open clip is an Arrangement MIDI clip."},
-                        "end_beats": {"type":"number","exclusiveMinimum":0,"description":"Optional exclusive song beat end when the open clip is an Arrangement MIDI clip."},
-                        "profile": {"type":"boolean","description":"Optional: when the open clip is audio, true adds level and brightness across the region."}
+                        "note_offset": {"type":"integer","minimum":0,"description":"Optional offset to continue capped MIDI notes."},
+                        "start_beats": {"type":"number","minimum":0,"description":"Optional inclusive song beat start (Arrangement MIDI clip)."},
+                        "end_beats": {"type":"number","exclusiveMinimum":0,"description":"Optional exclusive song beat end (Arrangement MIDI clip)."},
+                        "profile": {"type":"boolean","description":"Optional: true adds time-sliced level/brightness for an audio clip."}
                     },
                     "required": []
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_selected_device",
+                "description": "Reads the device currently selected in Live's Device View in one call — including devices inside Racks and on Return or Master tracks. Returns its parameters (with optional filter/offset) plus rack contents when it is a Rack, and a selected_device header. Call this first when the producer asks about this EQ, this compressor, this plugin, or what is selected.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "filter": {"type":"string","description":"Optional case-insensitive substring to filter parameter names across large devices."},
+                        "offset": {"type":"integer","minimum":0,"description":"Optional parameter offset to continue a truncated read."}
+                    },
+                    "required": []
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_track_overview",
+                "description": "Reads one regular track's full context in parallel in a single call: mixer state (volume, pan, sends, routing, group), device chain, arrangement placements (with sections), and session clip slots. Use this instead of chaining get_mixer + get_device_chains + get_arrangement + get_clips when inspecting a specific track.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "track": { "type": "integer", "minimum": 0, "description": "Zero-based track index." }
+                    },
+                    "required": ["track"]
                 }
             }
         }
@@ -320,34 +358,95 @@ fn int_arg(args: &serde_json::Value, name: &str) -> Option<i64> {
     (f.is_finite() && f.fract() == 0.0).then_some(f as i64)
 }
 
-/// The `(track, path)` pair both path-addressed tools take.
-///
-/// A refusal here never reaches the wire, which is the point: an even-length
-/// or negative path would resolve inside Live's callback to a device nobody
-/// asked about, and a negative index would resolve there rather than fail,
-/// because Python slices from the end.
-fn track_and_path(args: &serde_json::Value) -> Option<(i64, DevicePath)> {
-    let track = int_arg(args, "track").filter(|t| (0..=i64::from(i32::MAX)).contains(t))?;
-    Some((track, DevicePath::parse(args.get("path"))?))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    Track(i64),
+    Return(i64),
+    Master,
 }
 
-/// get_sample's track and its one target. More than one target, or none, is
-/// refused rather than guessed.
-fn sample_target(args: &serde_json::Value) -> Option<(i64, sample::SampleTarget)> {
-    let track = int_arg(args, "track").filter(|t| (0..=i64::from(i32::MAX)).contains(t))?;
+impl Channel {
+    fn wire_index(self) -> i32 {
+        match self {
+            Channel::Track(t) => t as i32,
+            Channel::Return(r) => -(r as i32) - 2,
+            Channel::Master => -1,
+        }
+    }
+
+    fn regular_track(self) -> Option<i64> {
+        match self {
+            Channel::Track(t) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+fn channel_arg(args: &serde_json::Value) -> Option<Channel> {
+    let kind = match args.get("channel") {
+        None => "track",
+        Some(v) => v.as_str()?,
+    };
+    match kind {
+        "track" => {
+            let track = int_arg(args, "track").filter(|t| (0..=i64::from(i32::MAX)).contains(t))?;
+            Some(Channel::Track(track))
+        }
+        "return" => {
+            // Wire encoding -(r + 2) must stay inside i32.
+            let ret = int_arg(args, "track").filter(|r| (0..=i64::from(i32::MAX - 2)).contains(r))?;
+            Some(Channel::Return(ret))
+        }
+        "master" => {
+            // Accept track omitted or 0 (schema keeps track required for compatibility).
+            if let Some(v) = args.get("track") {
+                let t = int_arg(args, "track").filter(|t| *t == 0)?;
+                let _ = (v, t);
+            }
+            Some(Channel::Master)
+        }
+        _ => None,
+    }
+}
+
+fn channel_and_path(args: &serde_json::Value) -> Option<(Channel, DevicePath)> {
+    let channel = channel_arg(args)?;
+    Some((channel, DevicePath::parse(args.get("path"))?))
+}
+
+fn filter_arg(args: &serde_json::Value) -> Result<Option<String>, ()> {
+    match args.get("filter") {
+        None => Ok(None),
+        Some(v) => match v.as_str() {
+            Some(s) => Ok(Some(s.to_owned())),
+            None => Err(()),
+        },
+    }
+}
+
+/// get_sample's channel and its one target. More than one target, or none, is
+/// refused rather than guessed. Only device paths are valid on return/master.
+fn channel_sample_target(args: &serde_json::Value) -> Option<(Channel, sample::SampleTarget)> {
+    let channel = channel_arg(args)?;
     let given = ["slot", "index", "path"].iter().filter(|k| args.get(**k).is_some()).count();
     if given != 1 {
         return None;
     }
     let index = |name| int_arg(args, name).filter(|i| (0..=i64::from(i32::MAX)).contains(i)).map(|i| i as i32);
     let target = if args.get("slot").is_some() {
+        if !matches!(channel, Channel::Track(_)) {
+            return None;
+        }
         sample::SampleTarget::Slot(index("slot")?)
     } else if args.get("index").is_some() {
+        if !matches!(channel, Channel::Track(_)) {
+            return None;
+        }
         sample::SampleTarget::Index(index("index")?)
     } else {
         sample::SampleTarget::Device(DevicePath::parse(args.get("path"))?)
     };
-    Some((track, target))
+    Some((channel, target))
 }
 
 /// One track's mirrored name, used as its identity across a paged query.
@@ -881,6 +980,12 @@ fn arrangement_notes_payload(
         }
     };
     add_bar_timing(&mut payload, result.start, result.length, signature);
+    if let Some((groove_name, amount)) = &result.notes.groove {
+        payload["groove"] = json!({
+            "name": groove_name,
+            "amount_percent": (amount * 100.0).round() as i64,
+        });
+    }
     if let Some(region) = &result.notes.loop_region {
         let period = region.end_beats - region.start_beats;
         payload["repeats_every_beats"] = json!(period);
@@ -1023,6 +1128,7 @@ struct DrumPad {
 struct TrackInstrumentContext {
     pre_midi_effects: Option<Vec<String>>,
     drum_pads: std::collections::BTreeMap<i32, DrumPad>,
+    instrument_bypassed: bool,
 }
 
 fn collect_drum_pads(chains: &[rack_contents::RackChain]) -> std::collections::BTreeMap<i32, DrumPad> {
@@ -1069,9 +1175,18 @@ async fn track_instrument_context(query: Arc<LiveQuery>, track: i32) -> TrackIns
         return TrackInstrumentContext {
             pre_midi_effects: None,
             drum_pads: std::collections::BTreeMap::new(),
+            instrument_bypassed: false,
         };
     };
-    let rack_instrument_index = chain
+    let has_any_instrument = chain
+        .kinds
+        .iter()
+        .any(|(kind, _)| *kind == device_chains::INSTRUMENT);
+    let has_active_instrument = chain
+        .kinds
+        .iter()
+        .any(|(kind, active)| *kind == device_chains::INSTRUMENT && *active);
+    let active_rack_instrument = chain
         .kinds
         .iter()
         .zip(&chain.racks)
@@ -1079,10 +1194,20 @@ async fn track_instrument_context(query: Arc<LiveQuery>, track: i32) -> TrackIns
         .find(|(_, ((kind, active), is_rack))| {
             *kind == device_chains::INSTRUMENT && *active && **is_rack
         })
-        .map(|(i, _)| i);
+        .map(|(i, _)| (i, false));
+    let rack_instrument = active_rack_instrument.or_else(|| {
+        chain
+            .kinds
+            .iter()
+            .zip(&chain.racks)
+            .enumerate()
+            .find(|(_, ((kind, _), is_rack))| *kind == device_chains::INSTRUMENT && **is_rack)
+            .map(|(i, _)| (i, true))
+    });
+    let mut instrument_bypassed = has_any_instrument && !has_active_instrument;
     let pre_midi_effects = Some(effects_before_instrument(chain.devices, chain.kinds));
     let mut drum_pads = std::collections::BTreeMap::new();
-    if let Some(inst_idx) = rack_instrument_index {
+    if let Some((inst_idx, _)) = rack_instrument {
         let top_path = DevicePath::parse(Some(&json!([inst_idx])));
         if let Some(top_path) = top_path {
             if let Ok(top) = rack_contents::get_rack_contents(
@@ -1096,12 +1221,24 @@ async fn track_instrument_context(query: Arc<LiveQuery>, track: i32) -> TrackIns
             .await
             {
                 drum_pads = collect_drum_pads(&top.chains);
-                // If an Instrument Rack wraps a Drum Rack, descend one level.
+                // If an Instrument Rack wraps a Drum Rack, descend one level (prefer active).
                 if drum_pads.is_empty() && top.is_rack == Some(true) {
+                    let mut fallback_bypassed: Option<(usize, usize)> = None;
                     for c in top.chains.iter().take(8) {
-                        let Some(dev_idx) = c.devices.iter().position(|d| {
-                            d.contains(device_chains::RACK_SUFFIX) && d.contains("[instrument]") && !d.contains("[off]")
-                        }) else {
+                        let active_pos = c.devices.iter().position(|d| {
+                            d.contains(device_chains::RACK_SUFFIX)
+                                && d.contains("[instrument]")
+                                && !d.contains("[off]")
+                        });
+                        let Some(dev_idx) = active_pos else {
+                            if fallback_bypassed.is_none() {
+                                if let Some(off_pos) = c.devices.iter().position(|d| {
+                                    d.contains(device_chains::RACK_SUFFIX)
+                                        && d.contains("[instrument]")
+                                }) {
+                                    fallback_bypassed = Some((c.index, off_pos));
+                                }
+                            }
                             continue;
                         };
                         let Some(nested_path) = DevicePath::parse(Some(&json!([inst_idx, c.index, dev_idx]))) else {
@@ -1124,6 +1261,28 @@ async fn track_instrument_context(query: Arc<LiveQuery>, track: i32) -> TrackIns
                             }
                         }
                     }
+                    if drum_pads.is_empty() {
+                        if let Some((c_idx, dev_idx)) = fallback_bypassed {
+                            if let Some(nested_path) = DevicePath::parse(Some(&json!([inst_idx, c_idx, dev_idx]))) {
+                                if let Ok(nested) = rack_contents::get_rack_contents(
+                                    &query,
+                                    track,
+                                    &nested_path,
+                                    0,
+                                    0,
+                                    rack_contents::QUERY_TIMEOUT,
+                                )
+                                .await
+                                {
+                                    let found = collect_drum_pads(&nested.chains);
+                                    if !found.is_empty() {
+                                        drum_pads = found;
+                                        instrument_bypassed = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1131,6 +1290,7 @@ async fn track_instrument_context(query: Arc<LiveQuery>, track: i32) -> TrackIns
     TrackInstrumentContext {
         pre_midi_effects,
         drum_pads,
+        instrument_bypassed,
     }
 }
 
@@ -1178,10 +1338,29 @@ fn add_drum_pad_context(
     if notes.len() > MAX_UNROLLED_NOTES {
         return;
     }
+    let is_arrangement_source = payload.get("view").and_then(|v| v.as_str()) == Some("source");
+    let placement_unplaceable = payload
+        .get("view_reason")
+        .and_then(|v| v.as_str())
+        .is_some_and(|r| r.contains("cannot be placed"));
+    let can_filter_by_timeline = is_arrangement_source
+        && !placement_unplaceable
+        && (payload.get("time_signature").is_some()
+            && payload.get("source_start_beats").and_then(|v| v.as_f64()).is_some()
+            || notes.iter().any(|n| n.get("timeline_position").is_some()));
     let mut grouped: std::collections::BTreeMap<i32, (String, Vec<String>, i64, i64)> =
         std::collections::BTreeMap::new();
     for item in notes {
         if item.get("mute").and_then(|v| v.as_bool()) == Some(true) {
+            continue;
+        }
+        let prob = item.get("probability").and_then(|v| v.as_f64());
+        if prob.is_some_and(|p| p <= 0.0) {
+            continue;
+        }
+        // In Arrangement source view (when placement was computable), notes without
+        // timeline_position never sound in the placement.
+        if can_filter_by_timeline && item.get("timeline_position").is_none() {
             continue;
         }
         let Some(pitch) = item.get("pitch").and_then(|v| v.as_i64()).and_then(|p| i32::try_from(p).ok()) else {
@@ -1200,7 +1379,6 @@ fn add_drum_pad_context(
             .or_else(|| item.get("start").and_then(|v| v.as_f64()).map(|b| format!("{b}b")))
             .unwrap_or_default();
         let vel = item.get("velocity").and_then(|v| v.as_f64()).map(|v| v.round() as i64).unwrap_or(0);
-        let prob = item.get("probability").and_then(|v| v.as_f64());
         let hit = match prob {
             Some(p) if p < 1.0 => format!("{pos} (v{vel}, p={p:.2})"),
             _ => format!("{pos} (v{vel})"),
@@ -1691,6 +1869,18 @@ async fn run_clip_notes(
                     json!({ "numerator": numerator, "denominator": denominator });
                 payload["bar_positions_assume_current_signature"] = json!(true);
             }
+            if let Some((groove_name, amount)) = &notes.groove {
+                payload["groove"] = json!({
+                    "name": groove_name,
+                    "amount_percent": (amount * 100.0).round() as i64,
+                });
+            }
+            if notes.clip_muted == Some(true) {
+                payload["clip_muted"] = json!(true);
+            }
+            if inst.instrument_bypassed {
+                payload["instrument_bypassed"] = json!(true);
+            }
             add_pre_midi_effects(&mut payload, inst.pre_midi_effects);
             add_drum_pad_context(&mut payload, &inst.drum_pads);
             ToolResult::live(payload, joined_reason(notes.missing_reason, trimmed))
@@ -1738,6 +1928,9 @@ async fn run_arrangement_notes(
             }
             let missing_reason = result.notes.missing_reason.clone();
             let (mut payload, trimmed) = arrangement_notes_payload(result, time_signature(&ctx.coalescer), note_offset, range);
+            if inst.instrument_bypassed {
+                payload["instrument_bypassed"] = json!(true);
+            }
             add_pre_midi_effects(&mut payload, inst.pre_midi_effects);
             add_drum_pad_context(&mut payload, &inst.drum_pads);
             ToolResult::live(payload, joined_reason(missing_reason, trimmed))
@@ -1763,18 +1956,23 @@ async fn run_arrangement_notes(
 async fn run_sample(
     ctx: &ToolContext,
     query: Arc<LiveQuery>,
-    track: i64,
+    channel: Channel,
     target: &sample::SampleTarget,
     profile: bool,
 ) -> ToolResult {
-    let before = track_identity(&ctx.coalescer, track);
-    let outcome = sample::get_sample(&query, track as i32, target, sample::QUERY_TIMEOUT).await;
+    let before = channel
+        .regular_track()
+        .map(|t| track_identity(&ctx.coalescer, t));
+    let wire_track = channel.wire_index();
+    let outcome = sample::get_sample(&query, wire_track, target, sample::QUERY_TIMEOUT).await;
     let profile = match (&outcome, profile) {
-        (Ok(read), true) => sample::plan_profile(&query, track as i32, target, read).await,
+        (Ok(read), true) => sample::plan_profile(&query, wire_track, target, read).await,
         _ => sample::Profile::Off,
     };
-    if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
-        return ToolResult::missing("topology_changed");
+    if let (Some(t), Some(before)) = (channel.regular_track(), before) {
+        if topology_moved(&before, &track_identity(&ctx.coalescer, t)) {
+            return ToolResult::missing("topology_changed");
+        }
     }
     match outcome {
         Ok(read) => {
@@ -1797,6 +1995,166 @@ async fn run_sample(
             ToolResult::missing(&format!("transport_error: {e}"))
         }
     }
+}
+
+async fn run_device_params(
+    ctx: &ToolContext,
+    query: Arc<LiveQuery>,
+    channel: Channel,
+    path: &DevicePath,
+    offset: usize,
+    filter: Option<&str>,
+) -> ToolResult {
+    let before = channel
+        .regular_track()
+        .map(|t| track_identity(&ctx.coalescer, t));
+    let outcome = device_params::get_device_params_filtered(
+        query,
+        channel.wire_index(),
+        path,
+        offset,
+        filter,
+        device_params::QUERY_TIMEOUT,
+    )
+    .await;
+    if let (Some(t), Some(before)) = (channel.regular_track(), before) {
+        if topology_moved(&before, &track_identity(&ctx.coalescer, t)) {
+            return ToolResult::missing("topology_changed");
+        }
+    }
+
+    match outcome {
+        Ok(d) => {
+            let mut payload = json!({
+                "device": d.device,
+                "params": d.params,
+                "total": d.total,
+                "truncated": d.truncated,
+                "next_offset": d.next_offset,
+            });
+            if let Some(cls) = d.class_name {
+                payload["class_name"] = json!(cls);
+            }
+            if let Some(active) = d.is_active {
+                payload["is_active"] = json!(active);
+            }
+            if let Some(sc) = d.sidechain_source {
+                payload["sidechain_source"] = json!(sc);
+            }
+            if let Some(f) = filter.map(str::trim).filter(|s| !s.is_empty()) {
+                payload["filter"] = json!(f);
+            }
+            ToolResult::live(payload, d.missing_reason)
+        }
+        Err(QueryError::NoReply) => ToolResult::missing(
+            "no_reply: the track or the path may not exist, or Live did not answer",
+        ),
+        Err(QueryError::Busy) => ToolResult::missing("busy"),
+        Err(QueryError::Transport(e)) => ToolResult::missing(&format!("transport_error: {e}")),
+    }
+}
+
+async fn run_rack_contents(
+    ctx: &ToolContext,
+    query: Arc<LiveQuery>,
+    channel: Channel,
+    path: &DevicePath,
+    offset: usize,
+    device_offset: usize,
+) -> ToolResult {
+    let before = channel
+        .regular_track()
+        .map(|t| track_identity(&ctx.coalescer, t));
+    let outcome = rack_contents::get_rack_contents(
+        &query,
+        channel.wire_index(),
+        path,
+        offset,
+        device_offset,
+        rack_contents::QUERY_TIMEOUT,
+    )
+    .await;
+    if let (Some(t), Some(before)) = (channel.regular_track(), before) {
+        if topology_moved(&before, &track_identity(&ctx.coalescer, t)) {
+            return ToolResult::missing("topology_changed");
+        }
+    }
+
+    match outcome {
+        Ok(r) => {
+            let payload = rack_payload(&r);
+            ToolResult::live(payload, r.missing_reason)
+        }
+        Err(QueryError::NoReply) => ToolResult::missing(
+            "no_reply: the track or the path may not exist, or Live did not answer",
+        ),
+        Err(QueryError::Busy) => ToolResult::missing("busy"),
+        Err(QueryError::Transport(e)) => ToolResult::missing(&format!("transport_error: {e}")),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DetailDeviceReply {
+    channel: Channel,
+    path: DevicePath,
+    name: String,
+    class_name: String,
+    is_rack: bool,
+    is_active: bool,
+}
+
+fn decode_detail_device(reply: &[rosc::OscType]) -> Result<Option<DetailDeviceReply>, ()> {
+    let [
+        rosc::OscType::String(channel_kind),
+        track_idx,
+        rosc::OscType::String(raw_path),
+        rosc::OscType::String(name),
+        rosc::OscType::String(class_name),
+        is_rack,
+        is_active,
+    ] = reply
+    else {
+        return Err(());
+    };
+    let as_int = |v: &rosc::OscType| match v {
+        rosc::OscType::Int(i) => Some(i64::from(*i)),
+        _ => None,
+    };
+    let as_bool = |v: &rosc::OscType| match v {
+        rosc::OscType::Bool(b) => Some(*b),
+        rosc::OscType::Int(i) => Some(*i != 0),
+        _ => None,
+    };
+    let (Some(track), Some(is_rack), Some(is_active)) =
+        (as_int(track_idx), as_bool(is_rack), as_bool(is_active))
+    else {
+        return Err(());
+    };
+    let channel = match channel_kind.as_str() {
+        "none" => return Ok(None),
+        "track" if (0..=i64::from(i32::MAX)).contains(&track) => Channel::Track(track),
+        "return" if (0..=i64::from(i32::MAX - 2)).contains(&track) => Channel::Return(track),
+        "master" => Channel::Master,
+        _ => return Err(()),
+    };
+    let parts: Option<Vec<serde_json::Value>> = raw_path
+        .split('.')
+        .map(|s| s.parse::<i64>().ok().map(|n| json!(n)))
+        .collect();
+    let Some(parts) = parts else {
+        return Err(());
+    };
+    let Some(path) = DevicePath::parse(Some(&serde_json::Value::Array(parts))) else {
+        return Err(());
+    };
+    Ok(Some(DetailDeviceReply {
+        channel,
+        path,
+        name: name.clone(),
+        class_name: class_name.clone(),
+        is_rack,
+        is_active,
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2191,11 +2549,14 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
         }
         "get_device_params" => {
             let Some(offset) = offset_arg(args, "offset") else { return ToolResult::missing("bad_arguments"); };
-            let Some((track, path)) = track_and_path(args) else {
+            let Ok(filter) = filter_arg(args) else { return ToolResult::missing("bad_arguments"); };
+            let Some((channel, path)) = channel_and_path(args) else {
                 return ToolResult::missing("bad_arguments");
             };
-            if known_track_is_out_of_range(&ctx.coalescer, track) {
-                return ToolResult::missing("track_out_of_range");
+            if let Some(track) = channel.regular_track() {
+                if known_track_is_out_of_range(&ctx.coalescer, track) {
+                    return ToolResult::missing("track_out_of_range");
+                }
             }
             let query = match ctx.query.lock() {
                 Ok(q) => q.clone(),
@@ -2204,51 +2565,18 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
             let Some(query) = query else {
                 return ToolResult::missing("not_connected");
             };
-
-            // Same bracket as get_clip_notes: a paged read can span several
-            // seconds, and reading two different devices' parameters into
-            // one answer is the failure this catches.
-            let before = track_identity(&ctx.coalescer, track);
-            let outcome = device_params::get_device_params(
-                &query,
-                track as i32,
-                &path,
-                offset,
-                device_params::QUERY_TIMEOUT,
-            )
-            .await;
-            if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
-                return ToolResult::missing("topology_changed");
-            }
-
-            match outcome {
-                Ok(d) => ToolResult::live(
-                    json!({
-                        "device": d.device,
-                        "params": d.params,
-                        "total": d.total,
-                        "truncated": d.truncated,
-                        "next_offset": d.next_offset,
-                    }),
-                    d.missing_reason,
-                ),
-                Err(QueryError::NoReply) => ToolResult::missing(
-                    "no_reply: the track or the path may not exist, or Live did not answer",
-                ),
-                Err(QueryError::Busy) => ToolResult::missing("busy"),
-                Err(QueryError::Transport(e)) => {
-                    ToolResult::missing(&format!("transport_error: {e}"))
-                }
-            }
+            run_device_params(ctx, query, channel, &path, offset, filter.as_deref()).await
         }
         "get_rack_contents" => {
             let Some(device_offset) = offset_arg(args, "device_offset") else { return ToolResult::missing("bad_arguments"); };
             let Some(offset) = offset_arg(args, "offset") else { return ToolResult::missing("bad_arguments"); };
-            let Some((track, path)) = track_and_path(args) else {
+            let Some((channel, path)) = channel_and_path(args) else {
                 return ToolResult::missing("bad_arguments");
             };
-            if known_track_is_out_of_range(&ctx.coalescer, track) {
-                return ToolResult::missing("track_out_of_range");
+            if let Some(track) = channel.regular_track() {
+                if known_track_is_out_of_range(&ctx.coalescer, track) {
+                    return ToolResult::missing("track_out_of_range");
+                }
             }
             let query = match ctx.query.lock() {
                 Ok(q) => q.clone(),
@@ -2257,45 +2585,10 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
             let Some(query) = query else {
                 return ToolResult::missing("not_connected");
             };
-
-            // Same bracket as get_device_params: this read pages over
-            // several seconds and the producer is, by definition, working in
-            // Live while asking. get_rack_contents brackets the DEVICE
-            // itself; this one catches the TRACK moving underneath it.
-            let before = track_identity(&ctx.coalescer, track);
-            let outcome = rack_contents::get_rack_contents(
-                &query,
-                track as i32,
-                &path,
-                offset,
-                device_offset,
-                rack_contents::QUERY_TIMEOUT,
-            )
-            .await;
-            if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
-                return ToolResult::missing("topology_changed");
-            }
-
-            match outcome {
-                Ok(r) => {
-                    let payload = rack_payload(&r);
-                    ToolResult::live(payload, r.missing_reason)
-                }
-                // Byte-identical to a lost reply, so the wording names both
-                // causes rather than picking one. The model gets its indices
-                // from get_device_chains and get_rack_contents, so a bad
-                // path is a model error rather than a normal path.
-                Err(QueryError::NoReply) => ToolResult::missing(
-                    "no_reply: the track or the path may not exist, or Live did not answer",
-                ),
-                Err(QueryError::Busy) => ToolResult::missing("busy"),
-                Err(QueryError::Transport(e)) => {
-                    ToolResult::missing(&format!("transport_error: {e}"))
-                }
-            }
+            run_rack_contents(ctx, query, channel, &path, offset, device_offset).await
         }
         "get_sample" => {
-            let Some((track, target)) = sample_target(args) else {
+            let Some((channel, target)) = channel_sample_target(args) else {
                 return ToolResult::missing("bad_arguments");
             };
             let profile = match args.get("profile") {
@@ -2305,8 +2598,10 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
                     None => return ToolResult::missing("bad_arguments"),
                 },
             };
-            if known_track_is_out_of_range(&ctx.coalescer, track) {
-                return ToolResult::missing("track_out_of_range");
+            if let Some(track) = channel.regular_track() {
+                if known_track_is_out_of_range(&ctx.coalescer, track) {
+                    return ToolResult::missing("track_out_of_range");
+                }
             }
             let query = match ctx.query.lock() {
                 Ok(q) => q.clone(),
@@ -2315,7 +2610,7 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
             let Some(query) = query else {
                 return ToolResult::missing("not_connected");
             };
-            run_sample(ctx, query, track, &target, profile).await
+            run_sample(ctx, query, channel, &target, profile).await
         }
         "get_selected_clip" => {
             let Some(note_offset) = offset_arg(args, "note_offset") else {
@@ -2369,11 +2664,11 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
                 }
                 (DetailClipKind::Arrangement, false) => {
                     let target = sample::SampleTarget::Index(clip.index as i32);
-                    run_sample(ctx, query, clip.track, &target, profile).await
+                    run_sample(ctx, query, Channel::Track(clip.track), &target, profile).await
                 }
                 (DetailClipKind::Session, false) => {
                     let target = sample::SampleTarget::Slot(clip.index as i32);
-                    run_sample(ctx, query, clip.track, &target, profile).await
+                    run_sample(ctx, query, Channel::Track(clip.track), &target, profile).await
                 }
             };
             if let Some(obj) = result.value.as_object_mut() {
@@ -2398,6 +2693,236 @@ pub async fn execute(ctx: &ToolContext, name: &str, args: &serde_json::Value) ->
                 obj.insert("selected_clip".into(), meta);
             }
             result
+        }
+        "get_selected_device" => {
+            let Some(offset) = offset_arg(args, "offset") else {
+                return ToolResult::missing("bad_arguments");
+            };
+            let Ok(filter) = filter_arg(args) else {
+                return ToolResult::missing("bad_arguments");
+            };
+            let query = match ctx.query.lock() {
+                Ok(q) => q.clone(),
+                Err(_) => return ToolResult::missing("mirror_unavailable"),
+            };
+            let Some(query) = query else {
+                return ToolResult::missing("not_connected");
+            };
+            let reply = match query
+                .query(
+                    "/live/mixingpal/get/detail_device",
+                    vec![],
+                    device_params::QUERY_TIMEOUT,
+                )
+                .await
+            {
+                Ok(r) => r,
+                Err(QueryError::NoReply) => {
+                    return ToolResult::missing(
+                        "no_reply: the connector may need updating or Live did not answer",
+                    );
+                }
+                Err(QueryError::Busy) => return ToolResult::missing("busy"),
+                Err(QueryError::Transport(e)) => {
+                    return ToolResult::missing(&format!("transport_error: {e}"));
+                }
+            };
+            let dev = match decode_detail_device(&reply) {
+                Ok(Some(d)) => d,
+                Ok(None) => {
+                    return ToolResult::missing(
+                        "no_device_selected: no device is selected in Live's Device View; use get_device_chains or get_mixer to locate devices",
+                    );
+                }
+                Err(()) => return ToolResult::missing("malformed_reply"),
+            };
+            let (mut params_res, rack_res) = if dev.is_rack {
+                let (p, r) = tokio::join!(
+                    run_device_params(ctx, query.clone(), dev.channel, &dev.path, offset, filter.as_deref()),
+                    run_rack_contents(ctx, query, dev.channel, &dev.path, 0, 0),
+                );
+                (p, Some(r))
+            } else {
+                (
+                    run_device_params(ctx, query, dev.channel, &dev.path, offset, filter.as_deref()).await,
+                    None,
+                )
+            };
+            let expected_name = fence::fence(&dev.name);
+            let params_shifted = params_res
+                .value
+                .get("device")
+                .and_then(|v| v.as_str())
+                .is_some_and(|fetched| fetched != expected_name);
+            let rack_shifted = rack_res
+                .as_ref()
+                .and_then(|r| r.value.get("device").and_then(|v| v.as_str()))
+                .is_some_and(|fetched| fetched != expected_name);
+            if params_shifted || rack_shifted {
+                return ToolResult::missing("topology_changed");
+            }
+
+            let path_vec: Vec<i32> = dev.path.wire().split('.').filter_map(|s| s.parse().ok()).collect();
+            let mut meta = json!({
+                "channel": match dev.channel {
+                    Channel::Track(_) => "track",
+                    Channel::Return(_) => "return",
+                    Channel::Master => "master",
+                },
+                "path": path_vec,
+                "name": expected_name,
+                "is_rack": dev.is_rack,
+                "is_active": dev.is_active,
+            });
+            if !dev.class_name.trim().is_empty() {
+                meta["class_name"] = json!(fence::fence(&dev.class_name));
+            }
+            match dev.channel {
+                Channel::Track(t) => {
+                    meta["track"] = json!(t);
+                    if let Some(tn) = track_identity(&ctx.coalescer, t)
+                        .and_then(|v| v.as_str().map(fence::fence))
+                    {
+                        meta["track_name"] = json!(tn);
+                    }
+                }
+                Channel::Return(r) => {
+                    meta["track"] = json!(r);
+                }
+                Channel::Master => {
+                    meta["track"] = json!(0);
+                }
+            }
+
+            if params_res.value.is_null() {
+                if let Some(rack) = rack_res {
+                    if !rack.value.is_null() {
+                        params_res.value = json!({
+                            "selected_device": meta,
+                            "rack": rack.value,
+                        });
+                    }
+                    params_res.missing_reason =
+                        joined_reason(params_res.missing_reason, rack.missing_reason);
+                    params_res.fresh = params_res.missing_reason.is_none();
+                }
+            } else if let Some(obj) = params_res.value.as_object_mut() {
+                obj.insert("selected_device".into(), meta);
+                if let Some(rack) = rack_res {
+                    if !rack.value.is_null() {
+                        obj.insert("rack".into(), rack.value);
+                    }
+                    params_res.missing_reason =
+                        joined_reason(params_res.missing_reason, rack.missing_reason);
+                    params_res.fresh = params_res.missing_reason.is_none();
+                }
+            }
+            params_res
+        }
+        "get_track_overview" => {
+            let Some(track) =
+                int_arg(args, "track").filter(|t| (0..i64::from(i32::MAX)).contains(t))
+            else {
+                return ToolResult::missing("bad_arguments");
+            };
+            let Some(num_tracks) = track_count(&ctx.coalescer).filter(|n| *n >= 0) else {
+                return ToolResult::missing("not_in_mirror");
+            };
+            if track >= num_tracks {
+                return ToolResult::missing("track_out_of_range");
+            }
+            let query = match ctx.query.lock() {
+                Ok(q) => q.clone(),
+                Err(_) => return ToolResult::missing("mirror_unavailable"),
+            };
+            let Some(query) = query else {
+                return ToolResult::missing("not_connected");
+            };
+            let before = track_identity(&ctx.coalescer, track);
+            let t = track as i32;
+            let (mixer_map, mut chains_map, mut arr_map, mut clips_map) = tokio::join!(
+                mixer::get_mixer(query.clone(), t..t + 1, mixer::QUERY_TIMEOUT),
+                device_chains::get_device_chains_range(
+                    query.clone(),
+                    t,
+                    t + 1,
+                    0,
+                    256,
+                    device_chains::QUERY_TIMEOUT,
+                ),
+                arrangement::get_arrangement_range(
+                    query.clone(),
+                    t..t + 1,
+                    0,
+                    arrangement::QUERY_TIMEOUT,
+                ),
+                clips::get_clips_range(query, t, 1, 0, 1, clips::QUERY_TIMEOUT),
+            );
+            if topology_moved(&before, &track_identity(&ctx.coalescer, track)) {
+                return ToolResult::missing("topology_changed");
+            }
+
+            let chains_trimmed = trim_chain_map_for_model(&mut chains_map);
+            let arr_trim = trim_arrangement_for_model(&mut arr_map);
+            let clips_trimmed = trim_clip_map_for_model(&mut clips_map);
+
+            let mut arr_payload = arrangement_payload(&arr_map, time_signature(&ctx.coalescer));
+            if let Some(locators) = locators(&ctx.coalescer) {
+                add_sections(&mut arr_payload, &locators);
+            }
+
+            let mut reasons: Vec<String> = Vec::new();
+            if !mixer_map.missing_tracks.is_empty() {
+                reasons.push(format!("mixer: no_reply_for_track {track}"));
+            }
+            if !mixer_map.missing_returns.is_empty() {
+                reasons.push("mixer: return_names_unavailable (send targets may use return indices)".into());
+            }
+            if let Some(r) = chain_map_reasons(1, 1, &chains_map.missing, &chains_map.flags_missing) {
+                reasons.push(format!("devices: {r}"));
+            }
+            if chains_trimmed {
+                reasons.push("devices: model_output_limited: continue using get_device_chains with next_device_offset".into());
+            }
+            if chains_map.tracks.iter().any(|tr| tr.next_device_offset.is_some()) {
+                reasons.push("devices: device_list_partial: continue using get_device_chains with next_device_offset".into());
+            }
+            let truncated_arr: Vec<i32> = arr_map
+                .tracks
+                .iter()
+                .filter(|tr| tr.truncated)
+                .map(|tr| tr.track)
+                .collect();
+            if let Some(r) = arrangement_reasons(1, 1, &arr_map.missing, &truncated_arr, &arr_map.changed) {
+                reasons.push(format!("arrangement: {r}"));
+            }
+            if let Some(r) = arr_trim {
+                reasons.push(format!("arrangement: {r}"));
+            }
+            if let Some(r) = clip_map_reasons(1, 1, &clips_map.missing, &clips_map.midi_missing) {
+                reasons.push(format!("clips: {r}"));
+            }
+            if clips_trimmed {
+                reasons.push("clips: model_output_limited: continue using get_clips with next_slot".into());
+            }
+            if clips_map.tracks.iter().any(|tr| tr.next_slot.is_some()) {
+                reasons.push("clips: session_slots_partial: continue using get_clips with start_slot set to next_slot".into());
+            }
+
+            let mut payload = json!({
+                "track": track,
+                "mixer": mixer_map.tracks.into_iter().next(),
+                "devices": chains_map.tracks.into_iter().next(),
+                "arrangement": arr_payload["tracks"].as_array().and_then(|a| a.first()).cloned(),
+                "clips": clips_map.tracks.into_iter().next(),
+            });
+            if let Some(tn) = before.as_ref().and_then(|v| v.as_str()) {
+                payload["name"] = json!(fence::fence(tn));
+            }
+            ToolResult::live(
+                payload,
+                (!reasons.is_empty()).then(|| reasons.join("; ")),
+            )
         }
         _ => ToolResult::missing("unknown_tool"),
     }
@@ -2583,7 +3108,7 @@ mod tests {
         clip_notes::ClipNotes {
             notes: [(45, "A1", 0.0), (48, "C2", 1.0), (52, "E2", 2.0), (55, "G2", 3.0)].map(note).to_vec(),
             length_beats, source_start_beats: Some(0.0), note_range: Some(region.clone()),
-            loop_region: Some(region), loop_state_known: true, missing_reason: None,
+            loop_region: Some(region), loop_state_known: true, groove: None, clip_muted: None, missing_reason: None,
         }
     }
 
@@ -4467,5 +4992,309 @@ midi_flag_unavailable_for_tracks: 7 (their clips are listed, but whether the tra
         assert_eq!(res.missing_reason, None, "{res:?}");
         assert_eq!(res.value["notes"][0]["pad"], "«Kick Creh»");
         assert_eq!(res.value["drum_pattern"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn channel_arg_maps_track_return_and_master_to_wire_indices() {
+        assert_eq!(channel_arg(&json!({ "track": 2 })).map(Channel::wire_index), Some(2));
+        assert_eq!(
+            channel_arg(&json!({ "channel": "return", "track": 0 })).map(Channel::wire_index),
+            Some(-2)
+        );
+        assert_eq!(
+            channel_arg(&json!({ "channel": "return", "track": 1 })).map(Channel::wire_index),
+            Some(-3)
+        );
+        assert_eq!(
+            channel_arg(&json!({ "channel": "master", "track": 0 })).map(Channel::wire_index),
+            Some(-1)
+        );
+        assert_eq!(
+            channel_arg(&json!({ "channel": "master" })).map(Channel::wire_index),
+            Some(-1)
+        );
+        assert!(channel_arg(&json!({ "channel": "master", "track": 1 })).is_none());
+        assert!(channel_arg(&json!({ "channel": "bogus", "track": 0 })).is_none());
+    }
+
+    #[test]
+    fn drum_pattern_skips_zero_probability_and_unsounding_source_notes() {
+        let mut pads = std::collections::BTreeMap::new();
+        pads.insert(
+            36,
+            DrumPad {
+                name: "«Kick»".into(),
+                sample_name: None,
+                muted: false,
+                soloed: false,
+            },
+        );
+        let mut payload = json!({
+            "view": "source",
+            "notes": [
+                { "pitch": 36, "note": "C1", "timeline_position": "1.1.1", "velocity": 100.0, "mute": false },
+                { "pitch": 36, "note": "C1", "timeline_position": "1.2.1", "velocity": 80.0, "mute": false, "probability": 0.0 },
+                { "pitch": 36, "note": "C1", "clip_position": "2.1.1", "velocity": 90.0, "mute": false }
+            ]
+        });
+        add_drum_pad_context(&mut payload, &pads);
+        let pattern = payload["drum_pattern"].as_array().unwrap();
+        assert_eq!(pattern.len(), 1);
+        assert_eq!(pattern[0]["hits"], json!(["1.1.1 (v100)"]));
+    }
+
+    #[tokio::test]
+    async fn get_selected_device_reads_nested_and_master_devices() {
+        let ctx = scripted_ctx(
+            drum_rack_mirror(),
+            Arc::new(|addr: &str, args: &[rosc::OscType]| match addr {
+                "/live/mixingpal/get/detail_device" => Some(vec![
+                    rosc::OscType::String("master".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String("0".into()),
+                    rosc::OscType::String("Limiter".into()),
+                    rosc::OscType::String("Limiter".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::Int(1),
+                ]),
+                "/live/mixingpal/get/device/identity" if args.first() == Some(&rosc::OscType::Int(-1)) => Some(vec![
+                    rosc::OscType::Int(-1),
+                    rosc::OscType::String("0".into()),
+                    rosc::OscType::String("Limiter".into()),
+                    rosc::OscType::Int(2),
+                    rosc::OscType::String("Limiter".into()),
+                    rosc::OscType::Bool(true),
+                    rosc::OscType::String("".into()),
+                ]),
+                "/live/device/get/parameters/name_range" => Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    args[2].clone(),
+                    rosc::OscType::String("Device On".into()),
+                    rosc::OscType::String("Ceiling".into()),
+                ]),
+                "/live/device/get/parameters/value_string_range" => Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    args[2].clone(),
+                    rosc::OscType::String("On".into()),
+                    rosc::OscType::String("-0.30 dB".into()),
+                ]),
+                "/live/device/get/parameters/automation_state_range" => Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    args[2].clone(),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::Int(0),
+                ]),
+                _ => None,
+            }),
+        )
+        .await;
+        let res = execute(&ctx, "get_selected_device", &json!({})).await;
+        assert_eq!(res.missing_reason, None, "{res:?}");
+        assert_eq!(res.value["selected_device"]["channel"], "master");
+        assert_eq!(res.value["selected_device"]["name"], "«Limiter»");
+        assert_eq!(res.value["class_name"], "«Limiter»");
+        assert_eq!(res.value["is_active"], true);
+        assert_eq!(res.value["params"][1]["name"], "«Ceiling»");
+        assert_eq!(res.value["params"][1]["value"], "«-0.30 dB»");
+    }
+
+    #[tokio::test]
+    async fn get_track_overview_bundles_mixer_devices_arrangement_and_clips() {
+        let digest = "a".repeat(64);
+        let ctx = scripted_ctx(
+            drum_rack_mirror(),
+            Arc::new(move |addr: &str, args: &[rosc::OscType]| match addr {
+                "/live/return/get/num_returns" => Some(vec![rosc::OscType::Int(0)]),
+                "/live/mixingpal/get/master_mixer" => Some(vec![
+                    rosc::OscType::String("Main".into()),
+                    rosc::OscType::String("0.0 dB".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String("C".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::Int(0),
+                ]),
+                "/live/mixingpal/get/track_mixer" => Some(vec![
+                    args[0].clone(),
+                    rosc::OscType::String("-3.0 dB".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String("C".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String("Master".into()),
+                    rosc::OscType::Int(-1),
+                    rosc::OscType::Int(0),
+                ]),
+                "/live/mixingpal/get/device_chain/fingerprint" => Some(vec![
+                    args[0].clone(),
+                    rosc::OscType::Int(1),
+                    rosc::OscType::String(digest.clone()),
+                ]),
+                "/live/mixingpal/get/device_chain" => Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    rosc::OscType::Int(1),
+                    rosc::OscType::String("Drum Rack".into()),
+                    rosc::OscType::Bool(true),
+                    rosc::OscType::Bool(true),
+                    rosc::OscType::Int(device_chains::INSTRUMENT),
+                    rosc::OscType::String("Drum Rack".into()),
+                ]),
+                "/live/mixingpal/get/arrangement/fingerprint" => Some(vec![
+                    args[0].clone(),
+                    rosc::OscType::Int(1),
+                    rosc::OscType::String(digest.clone()),
+                ]),
+                "/live/mixingpal/get/arrangement" => Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    rosc::OscType::Int(1),
+                    rosc::OscType::String("Loop".into()),
+                    rosc::OscType::Float(0.0),
+                    rosc::OscType::Float(4.0),
+                    rosc::OscType::Bool(false),
+                    rosc::OscType::Bool(true),
+                    rosc::OscType::Bool(true),
+                    rosc::OscType::Float(0.0),
+                    rosc::OscType::Float(4.0),
+                ]),
+                "/live/mixingpal/get/session/fingerprint" => Some(vec![
+                    args[0].clone(),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String(digest.clone()),
+                ]),
+                "/live/mixingpal/get/session/clips" => Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    rosc::OscType::Int(0),
+                ]),
+                "/live/track/get/has_midi_input" => Some(vec![
+                    args[0].clone(),
+                    rosc::OscType::Bool(true),
+                ]),
+                _ => None,
+            }),
+        )
+        .await;
+        let res = execute(&ctx, "get_track_overview", &json!({ "track": 0 })).await;
+        assert_eq!(res.missing_reason, None, "{res:?}");
+        assert_eq!(res.value["name"], "«Drum kit»");
+        assert_eq!(res.value["mixer"]["volume"], "-3.0 dB");
+        assert_eq!(res.value["devices"]["devices"].as_array().unwrap().len(), 1);
+        assert_eq!(res.value["arrangement"]["clips"].as_array().unwrap().len(), 1);
+        assert_eq!(res.value["clips"]["midi"], true);
+    }
+
+    #[test]
+    fn optional_enum_properties_accept_null_in_tool_schema() {
+        let schema = tool_schema();
+        for name in ["get_device_params", "get_rack_contents", "get_sample"] {
+            let tool = schema
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["function"]["name"] == name)
+                .unwrap();
+            let channel = &tool["function"]["parameters"]["properties"]["channel"];
+            assert_eq!(channel["type"], json!(["string", "null"]), "{name}");
+            assert_eq!(
+                channel["enum"],
+                json!(["track", "return", "master", null]),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn drum_pattern_keeps_notes_when_source_view_is_unplaceable() {
+        let mut pads = std::collections::BTreeMap::new();
+        pads.insert(
+            36,
+            DrumPad {
+                name: "«Kick»".into(),
+                sample_name: None,
+                muted: false,
+                soloed: false,
+            },
+        );
+        let mut payload = json!({
+            "view": "source",
+            "view_reason": "the time signature or the clip's start marker is unknown, so the notes cannot be placed in the song",
+            "notes": [
+                { "pitch": 36, "note": "C1", "start": 0.0, "velocity": 100.0, "mute": false }
+            ]
+        });
+        add_drum_pad_context(&mut payload, &pads);
+        let pattern = payload["drum_pattern"].as_array().unwrap();
+        assert_eq!(pattern.len(), 1);
+        assert_eq!(pattern[0]["hits"], json!(["0b (v100)"]));
+    }
+
+    #[tokio::test]
+    async fn get_selected_device_detects_device_shift_and_preserves_rack_on_param_failure() {
+        let shifted_ctx = scripted_ctx(
+            drum_rack_mirror(),
+            Arc::new(|addr: &str, args: &[rosc::OscType]| match addr {
+                "/live/mixingpal/get/detail_device" => Some(vec![
+                    rosc::OscType::String("track".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String("1".into()),
+                    rosc::OscType::String("Compressor".into()),
+                    rosc::OscType::String("Compressor".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::Int(1),
+                ]),
+                "/live/mixingpal/get/device/identity" => Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    rosc::OscType::String("Reverb".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String("Reverb".into()),
+                    rosc::OscType::Bool(true),
+                    rosc::OscType::String("".into()),
+                ]),
+                _ => None,
+            }),
+        )
+        .await;
+        let shifted = execute(&shifted_ctx, "get_selected_device", &json!({})).await;
+        assert_eq!(shifted.missing_reason.as_deref(), Some("topology_changed"));
+
+        let digest = "a".repeat(64);
+        let rack_only_ctx = scripted_ctx(
+            drum_rack_mirror(),
+            Arc::new(move |addr: &str, args: &[rosc::OscType]| match addr {
+                "/live/mixingpal/get/detail_device" => Some(vec![
+                    rosc::OscType::String("track".into()),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String("0".into()),
+                    rosc::OscType::String("Drum kit".into()),
+                    rosc::OscType::String("Drum Rack".into()),
+                    rosc::OscType::Int(1),
+                    rosc::OscType::Int(1),
+                ]),
+                "/live/mixingpal/get/rack/fingerprint" => Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::String(digest.clone()),
+                ]),
+                "/live/mixingpal/get/rack/chains_range" => Some(vec![
+                    args[0].clone(),
+                    args[1].clone(),
+                    args[2].clone(),
+                    args[3].clone(),
+                    rosc::OscType::Int(0),
+                    rosc::OscType::Int(1),
+                ]),
+                _ => None,
+            }),
+        )
+        .await;
+        let partial = execute(&rack_only_ctx, "get_selected_device", &json!({})).await;
+        assert!(partial.missing_reason.is_some());
+        assert_eq!(partial.value["selected_device"]["name"], "«Drum kit»");
+        assert!(partial.value.get("rack").is_some());
     }
 }

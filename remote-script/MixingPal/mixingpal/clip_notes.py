@@ -75,9 +75,26 @@ class ClipNotesHandler(AbletonOSCHandler):
             clip = clip_at(track_index, clip_index)
             if clip is None or not bool(getattr(clip, "is_midi_clip", False)):
                 return None
-            notes = clip.get_notes_extended(
-                pitch_start, pitch_span, time_start, time_span)
+            if time_span <= 0.0:
+                return notes_window_reply(track_index, clip_index, window, ())
+            try:
+                notes = clip.get_notes_extended(
+                    pitch_start, pitch_span, time_start, time_span)
+            except (AttributeError, RuntimeError):
+                return None
             return notes_window_reply(track_index, clip_index, window, notes)
+
+        def clip_length(params: Tuple[Any]):
+            indices = clip_indices(params)
+            if indices is None:
+                return None
+            clip = clip_at(*indices)
+            if clip is None:
+                return None
+            try:
+                return (*indices, float(clip.length))
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                return None
 
         def num_notes(params: Tuple[Any]):
             indices = clip_indices(params)
@@ -96,9 +113,13 @@ class ClipNotesHandler(AbletonOSCHandler):
                 return (track_index, clip_index, "empty_slot")
             if not bool(clip.is_midi_clip):
                 return (track_index, clip_index, "not_midi_clip")
-            start, end = source_note_range(clip)
-            notes = clip.get_notes_extended(0, 128, start, end - start)
-            return session_snapshot_reply(track_index, clip_index, clip, notes)
+            try:
+                start, end = source_note_range(clip)
+                notes = () if end <= start else clip.get_notes_extended(0, 128, start, end - start)
+                groove_amount = getattr(self.song, "groove_amount", None)
+                return session_snapshot_reply(track_index, clip_index, clip, notes, groove_amount=groove_amount)
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                return None
 
         def loop_region(params: Tuple[Any]):
             indices = clip_indices(params)
@@ -147,5 +168,6 @@ class ClipNotesHandler(AbletonOSCHandler):
 
         self.osc_server.add_handler(
             "/live/clip/get/notes_window", notes_window)
+        self.osc_server.add_handler("/live/clip/get/length", clip_length)
         self.osc_server.add_handler("/live/clip/get/num_notes", num_notes)
         self.osc_server.add_handler("/live/mixingpal/get/clip/loop_region", loop_region)

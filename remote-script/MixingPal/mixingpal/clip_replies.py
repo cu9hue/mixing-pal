@@ -67,12 +67,31 @@ def source_note_range(clip):
     return start, end
 
 
-def session_snapshot_reply(track_index, clip_index, clip, notes):
+def _groove_info(clip, groove_amount):
+    try:
+        if not bool(getattr(clip, "has_groove", False)):
+            return "", 0.0
+        groove = getattr(clip, "groove", None)
+        name = str(getattr(groove, "name", "") or "")[:120] if groove is not None else ""
+        if not name:
+            return "", 0.0
+        amount = 1.0 if groove_amount is None else float(groove_amount)
+        return name, amount
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return "", 0.0
+
+
+def session_snapshot_reply(track_index, clip_index, clip, notes, groove_amount=None):
     length = float(clip.length)
     looping = bool(clip.looping)
     start, end = (float(clip.loop_start), float(clip.loop_end)) if looping else (0.0, 0.0)
+    groove_name, g_amount = _groove_info(clip, groove_amount)
+    muted = bool(getattr(clip, "muted", False))
     metadata = (length, looping, start, end, float(clip.start_marker), float(clip.end_marker))
     digest = hashlib.sha256(json.dumps(metadata, separators=(",", ":")).encode("utf-8"))
     for note in notes:
         digest.update(json.dumps(_note_attributes(note), separators=(",", ":")).encode("utf-8"))
-    return (track_index, clip_index, len(notes), digest.hexdigest(), *metadata)
+    base = (track_index, clip_index, len(notes), digest.hexdigest(), *metadata)
+    if groove_name or muted:
+        return base + (groove_name, g_amount, muted)
+    return base

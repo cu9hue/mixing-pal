@@ -3,7 +3,7 @@ import json
 
 from typing import Tuple, Any
 from ..abletonosc.handler import AbletonOSCHandler
-from .rack_paths import parse_path, resolve, NAME_CAP, MAX_REPLY_BYTES, record_bytes, device_record
+from .rack_paths import parse_path, resolve, resolve_track, NAME_CAP, MAX_REPLY_BYTES, record_bytes, device_record
 
 
 def chain_reply(head, devices):
@@ -41,15 +41,15 @@ class DeviceRangeHandler(AbletonOSCHandler):
             if len(params) != 1:
                 return None
             try:
-                track = int(params[0])
-                if track < 0 or track >= len(self.song.tracks):
+                track_index = int(params[0])
+                track = resolve_track(self.song, track_index)
+                if track is None:
                     return None
-                records = tuple((str(device.name)[:NAME_CAP], bool(device.can_have_chains))
-                                for device in self.song.tracks[track].devices)
+                records = tuple(device_record(device) for device in track.devices)
             except (TypeError, ValueError, OverflowError, AttributeError, RuntimeError):
                 return None
             digest = hashlib.sha256(json.dumps(records, separators=(",", ":")).encode("utf-8"))
-            return (track, len(records), digest.hexdigest())
+            return (track_index, len(records), digest.hexdigest())
 
         self.osc_server.add_handler(
             "/live/mixingpal/get/device_chain/fingerprint", device_chain_fingerprint)
@@ -58,13 +58,16 @@ class DeviceRangeHandler(AbletonOSCHandler):
             if len(params) != 3:
                 return None
             try:
-                track, start, span = (int(value) for value in params)
+                track_index, start, span = (int(value) for value in params)
             except (TypeError, ValueError, OverflowError):
                 return None
-            if track < 0 or track >= len(self.song.tracks) or start < 0 or span <= 0:
+            if start < 0 or span <= 0:
                 return None
-            devices = self.song.tracks[track].devices
-            reply = [track, start, len(devices)]
+            track = resolve_track(self.song, track_index)
+            if track is None:
+                return None
+            devices = track.devices
+            reply = [track_index, start, len(devices)]
             used = record_bytes(reply)
             try:
                 for device in devices[start:start + min(span, 256)]:
@@ -81,13 +84,6 @@ class DeviceRangeHandler(AbletonOSCHandler):
         self.osc_server.add_handler("/live/mixingpal/get/device_chain", device_chain)
 
         def window_for(params):
-            """(track_index, raw_path, start, window) or None.
-
-            Clamp before slicing: Python treats a negative stop as "from the
-            end," not "empty," so a negative span (or start) would otherwise
-            return far more than the caller asked for and blow past the
-            datagram cap this ranged form exists to avoid.
-            """
             if len(params) != 4:
                 return None
             try:
@@ -96,42 +92,48 @@ class DeviceRangeHandler(AbletonOSCHandler):
                 start, span = max(0, int(params[2])), max(0, int(params[3]))
             except (TypeError, ValueError):
                 return None
-            tracks = self.song.tracks
-            if track_index < 0 or track_index >= len(tracks):
+            track = resolve_track(self.song, track_index)
+            if track is None:
                 return None
             path = parse_path(raw_path)
             if path is None:
                 return None
             try:
-                device = resolve(tracks[track_index], path)
-            except (IndexError, AttributeError):
+                device = resolve(track, path)
+                if device is None:
+                    return None
+                window = list(device.parameters)[start:start + span]
+            except (IndexError, AttributeError, RuntimeError):
                 return None
-            if device is None:
-                return None
-            window = list(device.parameters)[start:start + span]
             return track_index, raw_path, start, window
 
-        def ranged(project):
+        def ranged(project, fallback):
             def handler(params: Tuple[Any]):
                 got = window_for(params)
                 if got is None:
                     return None
                 track_index, raw_path, start, window = got
-                return (track_index, raw_path, start,
-                        *[project(p) for p in window])
+                values = []
+                for p in window:
+                    try:
+                        values.append(project(p))
+                    except Exception as exc:
+                        logger = getattr(self, "logger", None)
+                        if logger is not None:
+                            logger.debug("Parameter read failed on %s: %s", raw_path, exc)
+                        values.append(fallback)
+                return (track_index, raw_path, start, *values)
             return handler
 
         self.osc_server.add_handler(
             "/live/device/get/parameters/value_range",
-            ranged(lambda p: p.value))
+            ranged(lambda p: float(p.value), 0.0))
         self.osc_server.add_handler(
             "/live/device/get/parameters/name_range",
-            ranged(lambda p: p.name))
+            ranged(lambda p: str(p.name)[:NAME_CAP], ""))
         self.osc_server.add_handler(
             "/live/device/get/parameters/value_string_range",
-            ranged(lambda p: p.str_for_value(p.value)))
-        # 0 none, 1 automated, 2 overridden: an automated value is only the
-        # value at the playhead, never "the setting".
+            ranged(lambda p: str(p.str_for_value(p.value))[:NAME_CAP], ""))
         self.osc_server.add_handler(
             "/live/device/get/parameters/automation_state_range",
-            ranged(lambda p: int(p.automation_state)))
+            ranged(lambda p: int(p.automation_state), 0))

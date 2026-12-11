@@ -7,6 +7,8 @@ import {
   SELECTED_DEVICE_ADDR,
   SELECTED_SLOT_ADDR,
   DETAIL_CLIP_ADDR,
+  DETAIL_DEVICE_ADDR,
+  NUM_TRACKS_ADDR,
   setIdentityFrom,
 } from "./apply";
 
@@ -272,5 +274,28 @@ describe("selection", () => {
     expect(applyDelta(arr, { addr: DETAIL_CLIP_ADDR, args: ["none", -1, -1, 0, ""] }).detailClip).toBeNull();
     expect(applyDelta(arr, { addr: DETAIL_CLIP_ADDR, args: ["bogus", 0, 0, 1, ""] })).toBe(arr);
     expect(applyDelta(arr, { addr: DETAIL_CLIP_ADDR, args: ["arrangement", 0] })).toBe(arr);
+  });
+
+  it("stores, clears, and prunes detail device on track shrink", () => {
+    const s = applyDelta(emptySet(), {
+      addr: DETAIL_DEVICE_ADDR,
+      args: ["track", 3, "0.1.0", "Simpler", "Simpler", 0, 1],
+    });
+    expect(s.detailDevice).toEqual({
+      channel: "track",
+      track: 3,
+      path: "0.1.0",
+      name: "Simpler",
+      className: "Simpler",
+      isRack: false,
+      isActive: true,
+    });
+    expect(applyDelta(s, { addr: NUM_TRACKS_ADDR, args: [2] }).detailDevice).toBeNull();
+    const m = applyDelta(emptySet(), {
+      addr: DETAIL_DEVICE_ADDR,
+      args: ["master", 0, "0", "Limiter", "Limiter", 0, 1],
+    });
+    expect(applyDelta(m, { addr: NUM_TRACKS_ADDR, args: [1] }).detailDevice?.channel).toBe("master");
+    expect(applyDelta(m, { addr: DETAIL_DEVICE_ADDR, args: ["none", -1, "", "", "", 0, 0] }).detailDevice).toBeNull();
   });
 });

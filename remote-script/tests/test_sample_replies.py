@@ -182,6 +182,20 @@ class SimplerReplyTests(unittest.TestCase):
         self.assertEqual(sr.simpler_reply(DKEY, simpler(class_name="MultiSampler")), DKEY + ("sampler_not_readable",))
         self.assertEqual(sr.simpler_reply(DKEY, simpler(class_name="Eq8")), DKEY + ("not_a_simpler",))
 
+    def test_drum_cell_is_refused_with_its_own_reason(self):
+        ds = simpler(class_name="DrumCell", playback_mode=None, sample=None)
+        self.assertEqual(sr.simpler_reply(DKEY, ds), DKEY + ("drum_sampler_not_readable",))
+
+    def test_unlooped_clip_clamps_end_marker_against_loop_end(self):
+        c = clip(looping=False, start_marker=2.0, end_marker=6.0, loop_start=0.0, loop_end=16.0,
+                 start_time=0.0, end_time=10.0)
+        reply = sr.clip_reply(KEY, c, True, 120.0)
+        self.assertEqual(reply[12:17], (1, 2.0, 6.0, 2000, 6000))
+        trimmed = clip(looping=False, start_marker=0.0, end_marker=16.0, loop_start=0.0, loop_end=4.0,
+                       start_time=0.0, end_time=10.0)
+        trimmed_reply = sr.clip_reply(KEY, trimmed, True, 120.0)
+        self.assertEqual(trimmed_reply[12:17], (1, 0.0, 4.0, 0, 4000))
+
 
 class FramesReplyTests(unittest.TestCase):
     FKEY = (3, sr.ARRANGEMENT, "0", "0,1,2.5")
